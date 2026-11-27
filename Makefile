@@ -5,7 +5,7 @@ PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python)
 PIPELINE = $(PYTHON) -m gbci.pipeline
 
 install:
-	pip install -r requirements.lock && pip install -e .
+	$(PYTHON) -m pip install -r requirements.lock && $(PYTHON) -m pip install -e .
 
 test:
 	$(PYTHON) -m pytest -q

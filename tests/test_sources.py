@@ -176,3 +176,29 @@ def test_load_long_who_nofill():
     # Belize's filled run contains a zero rate (excluded); without filling its last run is clean
     assert set(long_df.unique_id) - set(full.unique_id) == {"BLZ"}
     assert len(set(full.unique_id) - set(long_df.unique_id)) == 14
+
+
+def test_eurostat_status_counts(tmp_path):
+    from gbci.sources import eurostat_status_counts
+    geos = ["DE", "DE1", "EL"]
+    payload = {
+        "id": ["geo", "time"], "size": [3, 2],
+        "dimension": {
+            "geo": {"category": {"index": {g: i for i, g in enumerate(geos)}}},
+            "time": {"category": {"index": {"2000": 0, "2001": 1}}},
+        },
+        "value": {str(i): 1.0 for i in range(6)},
+        "status": {"0": "p", "2": "p", "3": "d", "4": "p"},  # DE 2000, DE1 2000, DE1 2001, EL 2000
+    }
+    path = tmp_path / "eu.json"
+    path.write_text(json.dumps(payload))
+    wb = tmp_path / "wb.json"
+    wb.write_text(json.dumps([{}, [{"id": "DEU", "iso2Code": "DE", "name": "Germany"}]]))
+    c = eurostat_status_counts(path, wb)
+    assert c == {"all": {"p": 3, "d": 1}, "countries": {"p": 2}}
+
+
+def test_eurostat_snapshot_provisional_flags():
+    from gbci.sources import eurostat_status_counts
+    c = eurostat_status_counts(REAL_RAW / "eurostat_breast_2026-11-27.json", REAL_WB)
+    assert c["all"].get("p") == 5 and c["countries"].get("p", 0) == 0

@@ -30,7 +30,7 @@ from gbci.models.ensemble import add_ensemble
 from gbci.models.registry import get_forecaster
 from gbci.project import project, run_assessments, sensitivity_agreement
 from gbci.manifest import update_manifest
-from gbci.sources import fetch_eurostat, load_long, snapshot_path
+from gbci.sources import eurostat_status_counts, fetch_eurostat, load_long, snapshot_path
 
 STAGES = ("data", "backtest", "evaluate", "project", "report")
 ALL_MODELS = (*CANDIDATES, "hybrid")
@@ -146,6 +146,11 @@ def stage_data(run: Run) -> None:
           f"{imp.unique_id.nunique()} countries -> {run.out}")
     print(f"  without gap filling (nofill sensitivity): {nofill.unique_id.nunique()} countries, "
           f"{len(nofill_excl)} excluded")
+    if run.dataset == "eurostat":
+        c = eurostat_status_counts(snapshot_path("eurostat"), snapshot_path("wb"))
+        print(f"  Eurostat status flags (used as final values): all cells {c['all']}, "
+              f"country-level cells {c['countries']} (p = provisional, "
+              "d = definition differs)")
 
 
 # ---------------------------------------------------------------- backtest

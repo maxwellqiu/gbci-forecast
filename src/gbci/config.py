@@ -1,4 +1,8 @@
-"""Pipeline constants. Values are pre-registered; do not tune after seeing results."""
+"""Pipeline constants.
+
+The selection rule and its constants were fixed in advance in the repository (commit
+0ef95d5) before any projection was run; do not tune them after seeing results.
+"""
 from dataclasses import dataclass
 from pathlib import Path
 

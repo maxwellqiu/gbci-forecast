@@ -27,7 +27,8 @@ MODEL_COLORS = {
     "mlp": "#555555",
 }
 INCOME_ORDER = ["Low income", "Lower middle income", "Upper middle income", "High income"]
-INCOME_COLORS = dict(zip(INCOME_ORDER, ["#84b9f3", "#338ced", "#1b64be", "#0e3d7e"]))
+# Ordered, clearly distinct hues (red -> orange -> teal -> navy) that stay apart in lightness.
+INCOME_COLORS = dict(zip(INCOME_ORDER, ["#d7191c", "#fdae61", "#2ca5a0", "#1f2f78"]))
 UNCLASSIFIED = "#9c9c9c"
 RATE_LABEL = "Deaths per 100,000 women\n(age-standardised)"
 

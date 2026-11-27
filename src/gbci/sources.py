@@ -106,31 +106,59 @@ def snapshot_path(key: str, raw_dir: Path = DATA_RAW) -> Path:
     return path
 
 
-def read_eurostat(path: Path, wb_groups_json: Path | None = None) -> pd.DataFrame:
-    if wb_groups_json is None:
-        wb_groups_json = snapshot_path("wb")
+def _eurostat_iso3(wb_groups_json: Path) -> tuple[dict[str, str], dict[str, str]]:
     records = _wb_records(wb_groups_json)
     iso3 = {r["iso2Code"]: r["id"] for r in records}
     iso3.update({"EL": "GRC", "UK": "GBR"})
-    names = {r["id"]: r["name"].strip() for r in records}
+    return iso3, {r["id"]: r["name"].strip() for r in records}
 
-    d = json.loads(Path(path).read_text())
+
+def _eurostat_cells(d: dict):
+    """Yield (flat key, geo, time) for every cell of a JSON-stat dataset."""
     ids, sizes = d["id"], d["size"]
     cats = {k: list(d["dimension"][k]["category"]["index"]) for k in ids}
     gi, ti = ids.index("geo"), ids.index("time")
-    rows = []
-    for flat, val in d["value"].items():
+    for flat in d["value"]:
         rem, idx = int(flat), []
         for s in reversed(sizes):
             idx.append(rem % s)
             rem //= s
         idx.reverse()
-        geo = cats["geo"][idx[gi]]
+        yield flat, cats["geo"][idx[gi]], cats["time"][idx[ti]]
+
+
+def read_eurostat(path: Path, wb_groups_json: Path | None = None) -> pd.DataFrame:
+    if wb_groups_json is None:
+        wb_groups_json = snapshot_path("wb")
+    iso3, names = _eurostat_iso3(wb_groups_json)
+    d = json.loads(Path(path).read_text())
+    rows = []
+    for flat, geo, time in _eurostat_cells(d):
         if len(geo) != 2 or geo not in iso3:
             continue
         code = iso3[geo]
-        rows.append((names.get(code, geo), code, int(cats["time"][idx[ti]]), float(val)))
+        rows.append((names.get(code, geo), code, int(time), float(d["value"][flat])))
     return pd.DataFrame(rows, columns=["entity", "code", "year", "rate"])
+
+
+def eurostat_status_counts(path: Path, wb_groups_json: Path | None = None) -> dict:
+    """Counts of Eurostat status flags (e.g. ``p`` = provisional) over all values and over
+    the country-level values that ``read_eurostat`` keeps. The pipeline uses flagged values
+    as if they were final."""
+    if wb_groups_json is None:
+        wb_groups_json = snapshot_path("wb")
+    iso3, _ = _eurostat_iso3(wb_groups_json)
+    d = json.loads(Path(path).read_text())
+    status = d.get("status", {})
+    allc, ctry = {}, {}
+    for flat, geo, _ in _eurostat_cells(d):
+        s = status.get(flat)
+        if s is None:
+            continue
+        allc[s] = allc.get(s, 0) + 1
+        if len(geo) == 2 and geo in iso3:
+            ctry[s] = ctry.get(s, 0) + 1
+    return {"all": allc, "countries": ctry}
 
 
 def load_long(dataset: str, raw_dir: Path = DATA_RAW, max_gap_fill: int = MAX_GAP_FILL
