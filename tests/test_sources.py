@@ -4,7 +4,10 @@ import pandas as pd
 import pytest
 
 from gbci.config import PROFILES
-from gbci.sources import load_long, read_eurostat, read_gbd
+import logging
+from pathlib import Path
+
+from gbci.sources import gbd_iso_map, load_long, read_eurostat, read_gbd
 
 
 def test_profiles_values():
@@ -72,5 +75,36 @@ def test_read_eurostat_country_only(tmp_path):
 
 
 def test_load_long_gbd_missing_file(tmp_path):
-    with pytest.raises(FileNotFoundError, match="gbd2023_breast_female_asr.csv"):
+    with pytest.raises(FileNotFoundError, match="gbd2023_breast_female_asr.csv") as e:
         load_long("gbd", raw_dir=tmp_path)
+    assert "vizhub.healthdata.org" in str(e.value)
+
+
+def test_read_gbd_unmapped_warns(tmp_path, caplog):
+    path = _gbd_csv(tmp_path, [_row(), _row(loc="Ontario")])
+    with caplog.at_level(logging.WARNING):
+        read_gbd(path, {"Canada": "CAN"})
+    assert any("Ontario" in r.message and r.levelno == logging.WARNING for r in caplog.records)
+
+
+REAL_WB = Path(__file__).resolve().parents[1] / "data/raw/wb_countries_2026-11-27.json"
+
+
+def test_gbd_iso_map_real_wb():
+    m = gbd_iso_map(REAL_WB)
+    expected = {
+        "United States of America": "USA", "Russian Federation": "RUS",
+        "Iran (Islamic Republic of)": "IRN", "Republic of Korea": "KOR",
+        "Türkiye": "TUR", "Viet Nam": "VNM", "Côte d'Ivoire": "CIV",
+        "Georgia": "GEO", "Bolivia (Plurinational State of)": "BOL",
+        "United Republic of Tanzania": "TZA",
+        "Democratic People's Republic of Korea": "PRK",
+        "Lao People's Democratic Republic": "LAO",
+        "Taiwan (Province of China)": "TWN", "Republic of Moldova": "MDA",
+        "Venezuela (Bolivarian Republic of)": "VEN",
+        "Micronesia (Federated States of)": "FSM", "Congo": "COG",
+        "Democratic Republic of the Congo": "COD", "Gambia": "GMB",
+        "Bahamas": "BHS",
+    }
+    for name, code in expected.items():
+        assert m.get(name) == code, name

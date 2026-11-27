@@ -19,18 +19,15 @@ GBD_FILE = "gbd2023_breast_female_asr.csv"
 # GBD location spellings that differ from the World Bank names.
 GBD_NAME_OVERRIDES = {
     "United States of America": "USA",
-    "Russian Federation": "RUS",
     "Iran (Islamic Republic of)": "IRN",
     "Republic of Korea": "KOR",
     "Türkiye": "TUR",
-    "Viet Nam": "VNM",
     "Bolivia (Plurinational State of)": "BOL",
     "Venezuela (Bolivarian Republic of)": "VEN",
     "United Republic of Tanzania": "TZA",
     "Democratic People's Republic of Korea": "PRK",
     "Lao People's Democratic Republic": "LAO",
     "Republic of Moldova": "MDA",
-    "Syrian Arab Republic": "SYR",
     "Egypt": "EGY",
     "Yemen": "YEM",
     "Gambia": "GMB",
@@ -40,12 +37,8 @@ GBD_NAME_OVERRIDES = {
     "Congo": "COG",
     "Democratic Republic of the Congo": "COD",
     "Côte d'Ivoire": "CIV",
-    "Cote d'Ivoire": "CIV",
-    "Cabo Verde": "CPV",
-    "Czechia": "CZE",
     "Slovakia": "SVK",
     "Kyrgyzstan": "KGZ",
-    "Brunei Darussalam": "BRN",
     "Micronesia (Federated States of)": "FSM",
     "Saint Lucia": "LCA",
     "Saint Kitts and Nevis": "KNA",
@@ -54,11 +47,7 @@ GBD_NAME_OVERRIDES = {
     "Palestine": "PSE",
     "Hong Kong Special Administrative Region of China": "HKG",
     "Macao Special Administrative Region of China": "MAC",
-    "Timor-Leste": "TLS",
-    "North Macedonia": "MKD",
-    "Eswatini": "SWZ",
     "Turkey": "TUR",
-    "Netherlands": "NLD",
 }
 
 
@@ -87,7 +76,9 @@ def read_gbd(path: Path, iso_map: dict[str, str]) -> pd.DataFrame:
     code = df["location_name"].map(iso_map)
     dropped = sorted(df.loc[code.isna(), "location_name"].unique())
     if dropped:
-        log.info("GBD: dropped %d unmapped locations: %s", len(dropped), dropped)
+        log.warning(
+            "GBD: dropped %d unmapped locations: %s", len(dropped), "; ".join(dropped)
+        )
     df = df.assign(code=code)[code.notna()]
     return pd.DataFrame(
         {
@@ -116,9 +107,10 @@ def _latest(raw_dir: Path, pattern: str) -> Path:
 def read_eurostat(path: Path, wb_groups_json: Path | None = None) -> pd.DataFrame:
     if wb_groups_json is None:
         wb_groups_json = _latest(DATA_RAW, "wb_countries_*.json")
-    iso3 = {r["iso2Code"]: r["id"] for r in _wb_records(wb_groups_json)}
+    records = _wb_records(wb_groups_json)
+    iso3 = {r["iso2Code"]: r["id"] for r in records}
     iso3.update({"EL": "GRC", "UK": "GBR"})
-    names = {r["id"]: r["name"].strip() for r in _wb_records(wb_groups_json)}
+    names = {r["id"]: r["name"].strip() for r in records}
 
     d = json.loads(Path(path).read_text())
     ids, sizes = d["id"], d["size"]
@@ -148,10 +140,13 @@ def load_long(dataset: str, raw_dir: Path = DATA_RAW) -> tuple[pd.DataFrame, pd.
         path = raw_dir / GBD_FILE
         if not path.exists():
             raise FileNotFoundError(
-                f"{path} not found. Download the GBD 2023 Results export "
-                "(Deaths, Female, Age-standardized, Breast cancer, Rate, all "
-                "countries and years) from the IHME GBD Results tool and save it "
-                "there; see the README section on GBD data."
+                f"{path} not found. Download it from "
+                "https://vizhub.healthdata.org/gbd-results/ (free IHME login): "
+                "GBD Estimate = Cause of death or injury; Measure = Deaths; "
+                "Metric = Rate; Cause = Breast cancer; Location = All countries "
+                "and territories; Age = Age-standardized; Sex = Female; "
+                "Year = 1990-2023. Download the CSV, rename it to "
+                f"{GBD_FILE} and place it in {raw_dir}/."
             )
         df = read_gbd(path, gbd_iso_map(_latest(raw_dir, "wb_countries_*.json")))
     elif dataset == "eurostat":
