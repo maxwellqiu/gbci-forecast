@@ -1,0 +1,121 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from gbci.evaluate import (
+    country_dm, mase_scales, read_selection, score, select_model, write_selection,
+)
+
+
+def _scores(rows, h=10):
+    return pd.DataFrame([
+        dict(model=m, h=h, mae=0, rmse=0, smape=0, mase=ms, cov80=np.nan, cov95=c, n=1)
+        for m, ms, c in rows
+    ])
+
+
+def test_select_within_tol_prefers_calibration():
+    s = _scores([("A", 1.00, 0.80), ("B", 1.04, 0.94), ("C", 1.20, 0.95)])
+    assert select_model(s, candidates=("A", "B", "C")) == ("B", "A")
+
+
+def test_select_outside_tol():
+    s = _scores([("A", 1.00, 0.80), ("B", 1.06, 0.94), ("C", 1.20, 0.95)])
+    assert select_model(s, candidates=("A", "B", "C"))[0] == "A"
+
+
+def test_select_ignores_hybrid():
+    s = _scores([("A", 1.0, 0.9), ("B", 1.1, 0.9), ("hybrid", 0.5, 0.95)])
+    best, second = select_model(s, candidates=("A", "B", "hybrid"))
+    assert "hybrid" not in (best, second)
+
+
+def test_select_uses_only_h10_rows():
+    s = pd.concat([_scores([("A", 1.0, 0.9), ("B", 2.0, 0.9)]),
+                   _scores([("A", 5.0, 0.9), ("B", 0.1, 0.9)], h=5)])
+    assert select_model(s, candidates=("A", "B")) == ("A", "B")
+
+
+def test_select_tie_on_cov_lower_mase_then_alpha():
+    s = _scores([("A", 1.02, 0.93), ("B", 1.00, 0.97), ("C", 1.01, 0.93)])
+    assert select_model(s, candidates=("A", "B", "C"))[0] == "C"
+    s = _scores([("B", 1.0, 0.93), ("A", 1.0, 0.93)])
+    assert select_model(s, candidates=("A", "B")) == ("A", "B")
+
+
+def test_select_nan_cov95_sorts_last():
+    s = _scores([("A", 1.00, np.nan), ("B", 1.03, 0.80)])
+    assert select_model(s, candidates=("A", "B")) == ("B", "A")
+
+
+def test_select_fewer_than_two_raises():
+    s = _scores([("A", 1.0, 0.9), ("hybrid", 0.5, 0.9)])
+    with pytest.raises(ValueError):
+        select_model(s, candidates=("A", "hybrid"))
+    with pytest.raises(ValueError):
+        select_model(s, candidates=("A", "B"))
+
+
+def _bt(models, countries=("c1", "c2"), origins=(2000,), hmax=2, err=None, drop=None):
+    rows = []
+    for m in models:
+        for u in countries:
+            for o in origins:
+                for h in range(1, hmax + 1):
+                    if drop == (m, u, o, h):
+                        continue
+                    e = (err or {}).get(m, 0.1) * (1 + 0.1 * countries.index(u) + 0.01 * h)
+                    rows.append(dict(unique_id=u, origin=o, ds=o + h, h=h, model=m,
+                                     y_hat=np.log(10) + e, lo80=np.nan, hi80=np.nan,
+                                     lo95=np.log(10) - 1, hi95=np.log(10) + 1, y=np.log(10)))
+    return pd.DataFrame(rows)
+
+
+def _scales(countries=("c1", "c2"), origins=(2000,)):
+    return pd.DataFrame([dict(unique_id=u, origin=o, scale=1.0) for u in countries for o in origins])
+
+
+def test_score_common_keys():
+    full = _bt(["a", "b"])
+    s_full = score(full, _scales(), ["a", "b"])
+    assert (s_full.n == 2).all()
+    part = _bt(["a", "b"], drop=("b", "c2", 2000, 2))
+    s = score(part, _scales(), ["a", "b"])
+    assert s.set_index(["model", "h"]).loc[("a", 1), "n"] == 1
+    assert s.set_index(["model", "h"]).loc[("b", 2), "n"] == 1
+    assert set(s.columns) == {"model", "h", "mae", "rmse", "smape", "mase", "cov80", "cov95", "n"}
+    assert s.cov95.eq(1.0).all() and s.cov80.isna().all()
+
+
+def test_mase_scales():
+    long = pd.DataFrame({"unique_id": ["x"] * 5, "ds": range(1996, 2001),
+                         "y": np.log([1.0, 2.0, 4.0, 4.0, 7.0])})
+    sc = mase_scales(long, (1998, 2000))
+    d = sc.set_index(["unique_id", "origin"]).scale
+    assert d[("x", 1998)] == pytest.approx(1.5)
+    assert d[("x", 2000)] == pytest.approx(1.5)
+
+
+def test_country_dm_detects_better():
+    cs = tuple(f"c{i}" for i in range(8))
+    bt = _bt(["a", "b"], countries=cs, err={"a": 0.05, "b": 0.1})
+    r = country_dm(bt, "a", "b", h=2)
+    assert r["mean_d"] < 0 and r["p_t"] < 0.05 and r["n_countries"] == 8
+    assert country_dm(bt, "a", "b", h=2, loss="absolute")["mean_d"] < 0
+
+
+def test_country_dm_identical():
+    bt = _bt(["a", "b"], countries=tuple(f"c{i}" for i in range(4)), err={"a": 0.1, "b": 0.1})
+    r = country_dm(bt, "a", "b", h=2)
+    assert r["p_t"] == 1.0 and r["p_wilcoxon"] == 1.0 and r["t"] == 0.0
+
+
+def test_country_dm_single_country_nan():
+    r = country_dm(_bt(["a", "b"], countries=("c1",), err={"a": 0.05}), "a", "b", h=1)
+    assert r["n_countries"] == 1 and np.isnan(r["p_t"]) and np.isnan(r["p_wilcoxon"])
+
+
+def test_selection_roundtrip(tmp_path):
+    p = tmp_path / "sub" / "sel.json"
+    write_selection(p, "B", "A", _scores([("A", 1.0, 0.8), ("B", 1.04, 0.94)]))
+    assert read_selection(p) == ("B", "A")

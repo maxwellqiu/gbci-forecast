@@ -1,0 +1,113 @@
+"""Scoring, country-clustered DM-type test and the pre-registered model selection."""
+import json
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+from gbci.config import CANDIDATES, SELECTION_H, SELECTION_TOL
+from gbci.metrics import coverage, mae, mase_scale, rmse, smape
+
+SCORE_COLS = ["model", "h", "mae", "rmse", "smape", "mase", "cov80", "cov95", "n"]
+
+
+def mase_scales(long_df: pd.DataFrame, origins) -> pd.DataFrame:
+    """MASE scale of exp(y) over ds <= origin, per (unique_id, origin)."""
+    rows = []
+    for origin in origins:
+        for uid, g in long_df[long_df.ds <= origin].groupby("unique_id"):
+            rows.append((uid, origin, mase_scale(np.exp(g.sort_values("ds").y.to_numpy()))))
+    return pd.DataFrame(rows, columns=["unique_id", "origin", "scale"])
+
+
+def _common_keys(bt: pd.DataFrame, models: list[str]) -> pd.DataFrame:
+    """Keep (unique_id, origin) keys where every model has all h = 1..hmax rows."""
+    d = bt[bt.model.isin(models)]
+    key = ["unique_id", "origin"]
+    hmax = d.groupby(key).h.max()
+    per_model = d.groupby(key + ["model"]).h.agg(["size", "max", "nunique"])
+    good = (per_model["size"] == per_model["nunique"]) & (per_model["max"] == hmax.reindex(
+        per_model.index.droplevel("model")).to_numpy()) & (per_model["size"] == per_model["max"])
+    ok = good.groupby(level=key).agg(lambda x: bool(x.all()) and len(x) == len(models))
+    keys = ok[ok].index
+    return d[d.set_index(key).index.isin(keys)]
+
+
+def score(bt: pd.DataFrame, scales: pd.DataFrame, models: list[str]) -> pd.DataFrame:
+    d = _common_keys(bt, models)
+    d = d.merge(scales, on=["unique_id", "origin"], how="left")
+    out = []
+    for (m, h), g in d.groupby(["model", "h"]):
+        y, yh = np.exp(g.y.to_numpy()), np.exp(g.y_hat.to_numpy())
+        ok = g.scale.notna().to_numpy()
+        mase = float(np.mean(np.abs(y[ok] - yh[ok]) / g.scale.to_numpy()[ok])) if ok.any() else np.nan
+        out.append(dict(
+            model=m, h=int(h), mae=mae(y, yh), rmse=rmse(y, yh), smape=smape(y, yh), mase=mase,
+            cov80=coverage(g.y, g.lo80, g.hi80), cov95=coverage(g.y, g.lo95, g.hi95), n=len(g)))
+    return pd.DataFrame(out, columns=SCORE_COLS)
+
+
+def country_dm(bt: pd.DataFrame, model_a: str, model_b: str, h: int, loss: str = "squared") -> dict:
+    if loss not in ("squared", "absolute"):
+        raise ValueError(f"unknown loss {loss!r}")
+    d = bt[bt.h == h]
+    a = d[d.model == model_a].set_index(["unique_id", "origin"])
+    b = d[d.model == model_b].set_index(["unique_id", "origin"])
+    idx = a.index.intersection(b.index)
+    a, b = a.loc[idx], b.loc[idx]
+
+    def err(x):
+        e = np.exp(x.y_hat) - np.exp(x.y)
+        return e ** 2 if loss == "squared" else e.abs()
+
+    diff = (err(a) - err(b)).groupby(level="unique_id").mean()
+    n = len(diff)
+    res = dict(mean_d=float(diff.mean()) if n else np.nan, t=np.nan, p_t=np.nan,
+               p_wilcoxon=np.nan, n_countries=n)
+    if n < 2:
+        return res
+    if (diff == 0).all():
+        res.update(t=0.0, p_t=1.0, p_wilcoxon=1.0)
+        return res
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*(small|Sample size|exact).*", category=UserWarning)
+        t = stats.ttest_1samp(diff, 0)
+        try:
+            pw = float(stats.wilcoxon(diff).pvalue)
+        except ValueError:
+            pw = np.nan
+    res.update(t=float(t.statistic), p_t=float(t.pvalue), p_wilcoxon=pw)
+    return res
+
+
+def _pick(df: pd.DataFrame, tol: float) -> str:
+    best = df.mase.min()
+    w = df[df.mase <= best * (1 + tol)].copy()
+    w["dev"] = (w.cov95 - 0.95).abs().fillna(np.inf)
+    return w.sort_values(["dev", "mase", "model"]).iloc[0].model
+
+
+def select_model(scores: pd.DataFrame, candidates=CANDIDATES, h: int = SELECTION_H,
+                 tol: float = SELECTION_TOL) -> tuple[str, str]:
+    s = scores[(scores.h == h) & scores.model.isin(candidates) & (scores.model != "hybrid")]
+    s = s.dropna(subset=["mase"])
+    if s.model.nunique() < 2:
+        raise ValueError(f"need at least 2 candidates with scores at h={h}, got {s.model.nunique()}")
+    best = _pick(s, tol)
+    second = _pick(s[s.model != best], tol)
+    return best, second
+
+
+def write_selection(path: Path, best: str, second: str, scores_h10: pd.DataFrame) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    recs = json.loads(scores_h10.to_json(orient="records"))
+    path.write_text(json.dumps({"best": best, "second": second, "h": SELECTION_H,
+                                "scores": recs}, indent=2))
+
+
+def read_selection(path: Path) -> tuple[str, str]:
+    d = json.loads(Path(path).read_text())
+    return d["best"], d["second"]
