@@ -20,6 +20,7 @@
 - Long-horizon supplement: horizon 15, origins `(1998, 2001, 2004)`, countries with ≥50 years only.
 - GBCI: baseline year 2020, annual reduction 0.025, checkpoints 2030 (ratio 0.975¹⁰) and 2040 (ratio 0.975²⁰).
 - Selection rule (fixed before any projection is run): among `CANDIDATES`, pick the lowest mean MASE at h=10. Among models within 5% of that MASE, pick the one with the smallest |cov95 − 0.95|. The second-best model comes from the same rule after removing the best. `hybrid` is never a candidate.
+- Three datasets (author request 2026-11-27, spec §5.4b): `who` (main), `gbd`, `eurostat`. Each has a `DatasetProfile` in config (Task 2b). Every stage takes `--dataset` and writes to `outputs/<dataset>/`. The raw GBD file is never committed.
 - Seed 42 everywhere. Torch runs on CPU only (MPS is non-deterministic). Dependencies are locked in `requirements.lock`.
 - Paper and README are in English. No result may be dropped or hidden because it is unfavourable (spec anti-goal).
 
@@ -108,6 +109,38 @@ All tasks use these; they are defined in Task 1's `src/gbci/config.py` and Task 
 - [ ] **Step 5:** Fetch the real snapshot and WB groups once. Run `clean`, and print the number of kept countries and the exclusion counts by reason. Record those numbers in the commit message. Sanity check: `CAN` and `USA` are kept.
 - [ ] **Step 6:** Commit `feat: OWID loading, cleaning and country groups` (including both snapshots).
 
+### Task 2b: Dataset profiles and the GBD and Eurostat loaders
+
+**Files:**
+- Modify: `src/gbci/config.py`, `src/gbci/data.py`, `.gitignore` (add `data/raw/gbd2023_*`)
+- Create: `src/gbci/sources.py`, `tests/test_sources.py`, `data/raw/eurostat_breast_<YYYY-MM-DD>.json` (snapshot)
+
+**Interfaces:**
+- Consumes: `clean`, `to_long` from Task 2.
+- Produces:
+  - In config: `@dataclass(frozen=True) class DatasetProfile` with fields `name: str, min_years: int, min_last_year: int, origins: tuple[int,...], horizon: int, min_train: int, long_horizon: int | None, long_origins: tuple[int,...] | None, long_min_years: int | None, conformal_h_cal: int, conformal_min_fit: int, project: bool, exclude_models: tuple[str,...]`, and `PROFILES: dict[str, DatasetProfile]` with exactly these values:
+    - `who`: 30, 2018, ORIGINS, 10, 20, 15, LONG_ORIGINS, 50, 10, 15, True, ()
+    - `gbd`: 30, 2018, (2009,2010,2011,2012,2013), 10, 20, None, None, None, 10, 10, True, ()
+    - `eurostat`: 12, 2020, (2018,2019,2020), 3, 8, None, None, None, 3, 5, False, ("hybrid","mlp")
+    The existing module-level constants stay, and `PROFILES["who"]` is built from them.
+  - `read_gbd(path: Path, iso_map: dict[str,str]) -> pd.DataFrame` with columns `entity, code, year, rate`. It reads the GBD Results CSV export (columns include `measure_name, location_name, sex_name, age_name, cause_name, metric_name, year, val`) and keeps only `measure_name == "Deaths"`, `sex_name == "Female"`, `age_name == "Age-standardized"`, `cause_name == "Breast cancer"`, `metric_name == "Rate"`. It raises `ValueError` if any of those filters leaves 0 rows. Locations not in `iso_map` are dropped and logged; subnational GBD locations are simply absent from the map.
+  - `gbd_iso_map(wb_groups_json: Path) -> dict[str,str]`: maps country names to ISO3 using the WB names plus a small explicit override dict for GBD spellings (for example "United States of America"→USA, "Russian Federation"→RUS, "Iran (Islamic Republic of)"→IRN, "Republic of Korea"→KOR, "Türkiye"→TUR, "Viet Nam"→VNM). The implementer extends the overrides until every GBD national location in the real file maps.
+  - `fetch_eurostat(out_path: Path) -> Path`: `https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/hlth_cd_asdr2?format=JSON&icd10=C50&sex=F&unit=RT&age=TOTAL&lang=en`.
+  - `read_eurostat(path: Path) -> pd.DataFrame` with columns `entity, code, year, rate`. It decodes the JSON-stat payload, keeps only the 2-letter country geos (it drops NUTS-1/2 codes and the EU aggregates `EU27_2020` and `EU28`), and maps 2-letter codes to ISO3 (EL→GRC, UK→GBR, others via WB `iso2Code`).
+  - `load_long(dataset: str) -> tuple[pd.DataFrame, pd.DataFrame]` returns (long frame, exclusions) for `who|gbd|eurostat`. It applies `clean` with that profile's `min_years` and `min_last_year` (add those two parameters to `clean` if it doesn't take them) and then `to_long`. For `gbd`, a missing raw file raises `FileNotFoundError` naming the expected path and the download steps in README.
+
+- [ ] **Step 1:** Write the failing tests in `tests/test_sources.py`, using tiny fixture files written in `tmp_path`:
+  - `test_profiles_values`: `PROFILES["eurostat"].horizon == 3`, `PROFILES["gbd"].origins == (2009,2010,2011,2012,2013)`, and for every profile `max(origins) + horizon` ≤ 2023 (eurostat) / 2023 (gbd) / 2024 (who).
+  - `test_read_gbd_filters`: a fixture with Female and Male rows, and Age-standardized and All ages rows → only Female age-standardized rates survive, mapped to ISO3.
+  - `test_read_gbd_unmapped_dropped`: a location missing from `iso_map` is not in the output.
+  - `test_read_eurostat_country_only`: a minimal JSON-stat fixture with geos `DE`, `DE1`, `EL`, `EU27_2020` → codes exactly `{"DEU","GRC"}`.
+  - `test_load_long_gbd_missing_file`: raises `FileNotFoundError` mentioning `gbd2023_breast_female_asr.csv`.
+- [ ] **Step 2:** Run `pytest tests/test_sources.py -v`. Expected: FAIL.
+- [ ] **Step 3:** Implement the config additions, `sources.py`, and the `clean` parameters.
+- [ ] **Step 4:** Run `pytest -q`. Expected: all PASS.
+- [ ] **Step 5:** Fetch the real Eurostat snapshot, run `load_long("eurostat")`, and report the kept-country count. Skip GBD if the raw file is absent and say so in the report.
+- [ ] **Step 6:** Commit `feat: dataset profiles, GBD and Eurostat loaders`.
+
 ### Task 3: Metrics
 
 **Files:**
@@ -180,7 +213,7 @@ All tasks use these; they are defined in Task 1's `src/gbci/config.py` and Task 
 - Produces:
   - `extend_quantiles(q_cal: np.ndarray, h: int) -> np.ndarray`: length `h`. For step `k` ≤ len(q_cal) the value is `q_cal[k−1]`; beyond that, `q_cal[-1]·sqrt(k/len(q_cal))`.
   - `global_conformal(train, h, point_fn: Callable[[pd.DataFrame,int], pd.DataFrame], levels=LEVELS, h_cal=10, min_fit=15) -> dict[int, np.ndarray]`: holds out the last `min(h,h_cal)` years of each series with length ≥ `min_fit + h_cal`, fits `point_fn` on the rest, and pools |log error| across countries per step. Returns the level→quantile array, extended to `h`. Raises `ValueError` if fewer than 5 series qualify.
-  - `forecast_lgbm(train, h, use_id: bool, levels=LEVELS) -> pd.DataFrame`: model `lgbm_id` or `lgbm_noid`. Uses `MLForecast(models={"lgbm": LGBMRegressor(n_estimators=200, learning_rate=0.05, num_leaves=15, min_child_samples=10, random_state=42, verbose=-1)}, freq=1, lags=[1,2,3,4,5], target_transforms=[Differences([1])])` with a recursive strategy. When `use_id=True`, adds a categorical static feature `cid = unique_id`. Intervals: `y_hat ± q`.
+  - `forecast_lgbm(train, h, use_id: bool, levels=LEVELS, h_cal=10, min_fit=15) -> pd.DataFrame` (`h_cal` and `min_fit` are passed through to `global_conformal`): model `lgbm_id` or `lgbm_noid`. Uses `MLForecast(models={"lgbm": LGBMRegressor(n_estimators=200, learning_rate=0.05, num_leaves=15, min_child_samples=10, random_state=42, verbose=-1)}, freq=1, lags=[1,2,3,4,5], target_transforms=[Differences([1])])` with a recursive strategy. When `use_id=True`, adds a categorical static feature `cid = unique_id`. Intervals: `y_hat ± q`.
   - Wrappers `forecast_lgbm_id`, `forecast_lgbm_noid` (Forecaster signature).
 
 - [ ] **Step 1:** Write the failing tests:
@@ -219,7 +252,7 @@ All tasks use these; they are defined in Task 1's `src/gbci/config.py` and Task 
 **Interfaces:**
 - Produces:
   - `add_ensemble(fc: pd.DataFrame, members=ENSEMBLE_MEMBERS) -> pd.DataFrame`: appends rows with model `ensemble`, where `y_hat` and each bound are the equal-weight mean across members (log scale). It groups on every column except `model`, `y_hat` and the bounds, so it works on both forecast and backtest frames, and adds rows only for keys where all members are present.
-  - `get_forecaster(name: str) -> Forecaster` for names `linear, naive, drift, ets, arima, lgbm_id, lgbm_noid, hybrid, ensemble` (plus `mlp` if Task 11 ships). For `ensemble`, it runs the members and then calls `add_ensemble`. Unknown name → `KeyError`.
+  - `get_forecaster(name: str, profile: DatasetProfile = PROFILES["who"]) -> Forecaster` (the profile's conformal settings are passed to the LightGBM and MLP models) for names `linear, naive, drift, ets, arima, lgbm_id, lgbm_noid, hybrid, ensemble` (plus `mlp` if Task 11 ships). For `ensemble`, it runs the members and then calls `add_ensemble`. Unknown name → `KeyError`.
 
 - [ ] **Step 1:** Write the failing tests:
   - `test_ensemble_mean`: two members with y_hat 1.0 and 3.0 at one key → ensemble y_hat 2.0, and the bounds are averaged too.
@@ -306,7 +339,7 @@ All tasks use these; they are defined in Task 1's `src/gbci/config.py` and Task 
 
 **Interfaces:**
 - Consumes: everything above.
-- Produces: `python -m gbci.pipeline {data,backtest,evaluate,project,report,all} [--refresh] [--out DIR] [--models a,b,...]`, with these stage outputs under `OUTPUTS`:
+- Produces: `python -m gbci.pipeline {data,backtest,evaluate,project,report,all} [--dataset who|gbd|eurostat] [--refresh] [--out DIR] [--models a,b,...]`. Each stage uses `PROFILES[dataset]` for origins, horizon, min_train, the long-horizon settings, conformal settings and `exclude_models`. Selection uses `h = profile.horizon` (so for `who` and `gbd` it is still `SELECTION_H = 10`). `project` is skipped when `profile.project` is False. Outputs go under `OUTPUTS/<dataset>/`:
   - `data`: `clean_long.csv`, `exclusions.csv`, `groups.csv`
   - `backtest`: `backtest_h10.csv` (all models, `ensemble` added via `add_ensemble`), `backtest_h15.csv` (CANDIDATES only, countries ≥50 years, `LONG_ORIGINS`, horizon 15)
   - `evaluate`: `tables/T1_scores.csv` (h=1, 5, 10, CANDIDATES), `tables/T2_dm.csv` (each candidate vs best and vs `drift`, h=1, 5, 10), `tables/T4_hybrid.csv` (hybrid vs CANDIDATES on hybrid's keys, skipped if hybrid is cut), `tables/T5_long_h.csv`, `selection.json`
@@ -321,6 +354,31 @@ All tasks use these; they are defined in Task 1's `src/gbci/config.py` and Task 
 - [ ] **Step 5:** Run `make all` on the real snapshot. Record the wall-clock time and the selected (best, second) models in the commit message. Check by eye that `T1_scores.csv` has every candidate at h=1, 5, 10.
 - [ ] **Step 6:** Write the README: research question, a one-paragraph result summary (numbers from T1/T3), `make all` reproduction steps, the repo map, and the data licence (OWID CC BY 4.0, WHO source).
 - [ ] **Step 7:** Commit `feat: end-to-end pipeline, tables, figures, README`.
+
+### Task 12b: Cross-dataset validation
+
+**Files:**
+- Create: `src/gbci/crossval.py`, `tests/test_crossval.py`
+- Modify: `src/gbci/pipeline.py` (add stage `crossdataset`, run after all three datasets, outputs under `OUTPUTS/cross/`), `Makefile` (`all-datasets` target: `who`, `gbd`, `eurostat`, then `crossdataset`; if the GBD raw file is absent, print a warning and run who/eurostat only)
+
+**Interfaces:**
+- Consumes: each dataset's `tables/T1_scores.csv`, `selection.json` and `tables/T3_assessment_main.csv`.
+- Produces:
+  - `rank_table(scores_by_ds: dict[str, pd.DataFrame], candidates) -> pd.DataFrame` with columns `dataset, model, h, mase, rank`. Each dataset uses h = its profile horizon. Rank 1 is best, ties are averaged.
+  - `rank_agreement(ranks: pd.DataFrame) -> pd.DataFrame` with columns `ds_a, ds_b, spearman_rho, n_models`, over models present in both.
+  - `assessment_agreement(a: pd.DataFrame, b: pd.DataFrame, year=2040) -> dict` with keys `n_countries, pearson_r, kappa, frac_same_class`. The class is p_on_track ≥ 0.5, computed on shared `unique_id`.
+  - Outputs: `cross/T6_ranks.csv`, `cross/T6b_rank_agreement.csv`, `cross/T7_who_vs_gbd.json`, `cross/F7_who_vs_gbd_p.png`.
+
+- [ ] **Step 1:** Write the failing tests:
+  - `test_rank_table_ties`: MASE values `[1.0, 1.0, 2.0]` → ranks `[1.5, 1.5, 3]`.
+  - `test_rank_agreement_identical`: identical rankings → rho 1.0.
+  - `test_assessment_agreement_perfect`: identical p columns → kappa 1.0, frac_same_class 1.0.
+  - `test_assessment_agreement_disjoint`: no shared countries → `n_countries == 0`, other values NaN, no exception.
+- [ ] **Step 2:** Run `pytest tests/test_crossval.py -v`. Expected: FAIL.
+- [ ] **Step 3:** Implement `crossval.py` and the stage.
+- [ ] **Step 4:** Run `pytest -q`. Expected: all PASS.
+- [ ] **Step 5:** Run `make all-datasets` and report T6b and T7 in the commit message.
+- [ ] **Step 6:** Commit `feat: cross-dataset validation`.
 
 ### Task 13: Paper draft and submission (non-code, weeks 6–8)
 

@@ -1,0 +1,165 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+import gbci.project as P
+from gbci.evaluate import write_selection
+from gbci.target import target_ratio
+
+
+def test_baseline_uses_pre_2020_data(synthetic_long, make_stub):
+    calls = []
+    s = -0.01
+    b = P.baseline_2020(synthetic_long, make_stub(slope=s, calls=calls))
+    assert len(calls) == 1
+    maxds, h = calls[0]
+    assert maxds["AAA"] == 2019 and maxds["BBB"] == 2018 and h == 2
+    y = synthetic_long.set_index(["unique_id", "ds"]).y
+    assert b["AAA"] == pytest.approx(y[("AAA", 2019)] + s)
+    assert b["BBB"] == pytest.approx(y[("BBB", 2018)] + 2 * s)
+    assert set(b.index) == {"AAA", "BBB", "CCC", "DDD"}
+
+
+def test_baseline_drops_empty_history(synthetic_long, make_stub):
+    late = pd.DataFrame({"unique_id": "ZZZ", "ds": [2021, 2022], "y": [1.0, 1.0]})
+    with pytest.warns(UserWarning):
+        b = P.baseline_2020(pd.concat([synthetic_long, late]), make_stub())
+    assert "ZZZ" not in b.index
+
+
+def test_assess_country_ending_2018(synthetic_long):
+    out = P.assess(synthetic_long, "drift")
+    assert sorted(out[out.unique_id == "BBB"].year) == [2030, 2040]
+
+
+def test_assess_on_track_extremes(synthetic_long, make_stub):
+    down = P.assess(synthetic_long, "stub", forecaster=make_stub(slope=-0.04))
+    assert (down[down.year == 2040].p_on_track > 0.99).all()
+    flat = P.assess(synthetic_long, "stub", forecaster=make_stub(slope=0.0))
+    assert (flat.p_on_track < 0.01).all()
+    assert list(down.columns) == P.COLS
+    r = down.iloc[0]
+    assert r.target_rate == pytest.approx(r.baseline_rate * target_ratio(r.year - 2020))
+
+
+def test_assess_nan_bounds_gives_nan_p(synthetic_long, make_stub):
+    out = P.assess(synthetic_long, "stub", forecaster=make_stub(nan_bounds=True))
+    assert out.p_on_track.isna().all()
+    assert out.y_hat_rate.notna().all()
+
+
+def test_assess_end_year_before_checkpoint(synthetic_long, make_stub):
+    with pytest.raises(ValueError):
+        P.assess(synthetic_long, "stub", end_year=2035, forecaster=make_stub())
+
+
+def test_assess_warns_on_missing_rows(synthetic_long, make_stub):
+    f = make_stub()
+    def dropping(train, h):
+        d = f(train, h)
+        return d[~((d.unique_id == "AAA") & (d.ds == 2030))]
+    with pytest.warns(UserWarning, match="AAA"):
+        out = P.assess(synthetic_long, "stub", forecaster=dropping)
+    assert not ((out.unique_id == "AAA") & (out.year == 2030)).any()
+
+
+def test_project_single_call_and_filter(synthetic_long, make_stub):
+    calls = []
+    out = P.project(synthetic_long, make_stub(calls=calls), end_year=2040)
+    assert len(calls) == 1 and calls[0][1] == 2040 - 2018
+    assert out.ds.max() == 2040
+    assert out[out.unique_id == "AAA"].ds.min() == 2024
+    assert out[out.unique_id == "BBB"].ds.min() == 2019
+
+
+def test_pre2020_projection_has_no_post_2019_data(synthetic_long, make_stub, tmp_path, monkeypatch):
+    seen = []
+
+    def spy(train, h):
+        seen.append(train.ds.max())
+        return make_stub()(train, h)
+
+    monkeypatch.setattr(P, "get_forecaster", lambda name, profile=None: spy)
+    sel = tmp_path / "sel.json"
+    write_selection(sel, "drift", "naive", pd.DataFrame([{"model": "drift"}]))
+    res = P.run_assessments(synthetic_long, sel)
+    assert set(res) == {"main", "second_best", "pre2020", "covid_interp"}
+    # call order: main (baseline, projection), second_best (2), pre2020 (2), covid_interp (2)
+    assert seen[4] <= 2019 and seen[5] <= 2019
+    assert max(seen[:2]) >= 2023
+    assert res["main"].model.unique().tolist() == ["drift"]
+    assert res["second_best"].model.unique().tolist() == ["naive"]
+    assert res["covid_interp"].model.unique().tolist() == ["drift"]
+    assert (res["pre2020"].baseline_rate.to_numpy() == res["main"].baseline_rate.to_numpy()).all()
+    base_full = P.baseline_2020(synthetic_long, make_stub())
+    base_cov = P.baseline_2020(synthetic_long[synthetic_long.ds <= 2019], make_stub())
+    assert np.allclose(base_full.sort_index(), base_cov.sort_index())
+
+
+def test_covid_interp_replaces_2020_2021():
+    def mk(uid, start, end):
+        ds = np.arange(start, end + 1)
+        return pd.DataFrame({"unique_id": uid, "ds": ds, "y": 3.0 - 0.01 * (ds - start) + (ds == 2020) * 0.5})
+
+    df = pd.concat([mk("AAA", 1980, 2023), mk("BBB", 1980, 2018), mk("EEE", 1980, 2021),
+                    mk("FFF", 1980, 2022)], ignore_index=True)
+    out = P.covid_interp(df)
+    assert list(out.columns) == ["unique_id", "ds", "y"]
+    y = df.set_index(["unique_id", "ds"]).y
+    o = out.set_index(["unique_id", "ds"]).y
+    for uid in ("AAA", "FFF"):
+        y19, y22 = y[(uid, 2019)], y[(uid, 2022)]
+        assert o[(uid, 2020)] == pytest.approx(y19 + (y22 - y19) / 3)
+        assert o[(uid, 2021)] == pytest.approx(y19 + 2 * (y22 - y19) / 3)
+        other = [d for d in df[df.unique_id == uid].ds if d not in (2020, 2021)]
+        assert np.allclose(o.loc[uid].loc[other], y.loc[uid].loc[other])
+    assert out[out.unique_id == "AAA"].ds.max() == 2023
+    assert out[out.unique_id == "EEE"].ds.max() == 2019  # no 2022: pre-2020 data only
+    pd.testing.assert_frame_equal(out[out.unique_id == "BBB"].reset_index(drop=True),
+                                  df[df.unique_id == "BBB"].reset_index(drop=True))
+
+
+def test_covid_interp_imputed_2022_is_not_observed():
+    ds = np.arange(1980, 2024)
+    df = pd.DataFrame({"unique_id": "GGG", "ds": ds, "y": 3.0 - 0.01 * (ds - 1980)})
+    imp = pd.DataFrame({"unique_id": ["GGG"], "ds": [2022], "bridge_end": [2023]})
+    out = P.covid_interp(df, imputations=imp)
+    assert out.ds.max() == 2019
+
+
+def test_run_assessments_nofill(synthetic_long, make_stub, tmp_path, monkeypatch):
+    seen = []
+
+    def spy(train, h):
+        seen.append(set(train.unique_id))
+        return make_stub()(train, h)
+
+    monkeypatch.setattr(P, "get_forecaster", lambda name, profile=None: spy)
+    sel = tmp_path / "sel.json"
+    write_selection(sel, "drift", "naive", pd.DataFrame([{"model": "drift"}]))
+    nofill = synthetic_long[synthetic_long.unique_id != "CCC"]
+    res = P.run_assessments(synthetic_long, sel, nofill_df=nofill)
+    assert set(res) == {"main", "second_best", "pre2020", "covid_interp", "nofill"}
+    assert res["nofill"].model.unique().tolist() == ["drift"]  # same best model, no re-selection
+    assert set(res["nofill"].unique_id) == {"AAA", "BBB", "DDD"}
+    assert seen[-1] == {"AAA", "BBB", "DDD"}
+
+
+def _t3(p30, p40):
+    rows = [dict(unique_id=u, year=y, p_on_track=p) for y, ps in ((2030, p30), (2040, p40))
+            for u, p in zip("ABCD", ps)]
+    return pd.DataFrame(rows)
+
+
+def test_sensitivity_agreement():
+    main = _t3([0.9, 0.8, 0.1, 0.1], [0.9, 0.1, 0.1, 0.1])
+    res = {"main": main, "same": main.copy(), "allflip": _t3([0.1] * 4, [0.1] * 4)}
+    t = P.sensitivity_agreement(res).set_index(["analysis", "year"])
+    assert list(t.reset_index().analysis.unique()) == ["same", "allflip"]
+    r = t.loc[("same", 2030)]
+    assert r.kappa == 1.0 and r.frac_same_class == 1.0 and r.on_track_main == 2
+    assert r.n_countries == 4 and r.on_track_alt == 2 and r.on_track_main_kept == 2
+    f = t.loc[("allflip", 2030)]
+    assert f.kappa == 0.0 and f.frac_same_class == 0.5 and f.on_track_alt == 0
+    assert f.on_track_main_kept == 0 and f.calls_changed == "A;B"
+    assert t.loc[("allflip", 2040)].calls_changed == "A"
