@@ -192,3 +192,20 @@ def test_project_nofill_assessment(tmp_path, synthetic_long):
     agree = pd.read_csv(d / "tables" / "T3b_sensitivity_agreement.csv")
     assert set(agree.analysis) == {"second_best", "pre2020", "covid_interp", "nofill"}
     assert set(agree.year) == {2030, 2040}
+
+
+def test_t2_includes_hybrid_when_backtested(tmp_path, synthetic_long):
+    d = tmp_path / "who"
+    d.mkdir()
+    synthetic_long.to_csv(d / "clean_long.csv", index=False)
+    main(["backtest", "--dataset", "who", "--out", str(tmp_path), "--models", "naive,drift"])
+    bt = pd.read_csv(d / "backtest_h10.csv")
+    hyb = bt[bt.model == "naive"].assign(model="hybrid", y_hat=lambda x: x.y_hat + 0.01,
+                                         lo80=float("nan"), hi80=float("nan"),
+                                         lo95=float("nan"), hi95=float("nan"))
+    pd.concat([bt, hyb]).to_csv(d / "backtest_h10.csv", index=False)
+    main(["evaluate", "--dataset", "who", "--out", str(tmp_path), "--models", "naive,drift,hybrid"])
+    sel = json.loads((d / "selection.json").read_text())
+    assert "hybrid" not in (sel["best"], sel["second"])
+    t2 = pd.read_csv(d / "tables" / "T2_dm.csv")
+    assert "hybrid" in set(t2.model) and "hybrid" not in set(t2.reference)

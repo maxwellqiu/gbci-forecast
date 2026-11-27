@@ -251,7 +251,8 @@ def stage_evaluate(run: Run) -> None:
     best, second = select_model(scores, cands, h=p.horizon)
     write_selection(run.out / "selection.json", best, second, scores[scores.h == p.horizon],
                     h=p.horizon)
-    _write(_dm_table(bt, cands, best, hs), run.tables / "T2_dm.csv")
+    dm_models = cands + (["hybrid"] if "hybrid" in present else [])  # compared, never selected
+    _write(_dm_table(bt, dm_models, best, hs), run.tables / "T2_dm.csv")
 
     if "hybrid" in present:
         t4 = score(bt, scales, ["hybrid", *cands])
