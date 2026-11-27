@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from gbci.config import MIN_LAST_YEAR, MIN_YEARS, OWID_URL, USER_AGENT
+from gbci.config import MAX_GAP_FILL, MIN_LAST_YEAR, MIN_YEARS, OWID_URL, USER_AGENT
 
 WB_URL = "https://api.worldbank.org/v2/country?format=json&per_page=400"
 CODE_RE = r"^[A-Z]{3}$"
@@ -46,11 +46,30 @@ def _trim_to_last_run(g: pd.DataFrame) -> pd.DataFrame:
     return g.iloc[start:]
 
 
+def _fill_short_gaps(g: pd.DataFrame, max_gap: int) -> pd.DataFrame:
+    """Linearly interpolate log(rate) across internal gaps of <= max_gap years."""
+    g = g.sort_values("year").assign(imputed=False)
+    rows = []
+    for a, b in zip(g.itertuples(), g.iloc[1:].itertuples()):
+        gap = b.year - a.year - 1
+        if 1 <= gap <= max_gap and a.rate > 0 and b.rate > 0:
+            la, lb = np.log(a.rate), np.log(b.rate)
+            for i in range(1, gap + 1):
+                rows.append(
+                    {"entity": a.entity, "code": a.code, "year": a.year + i,
+                     "rate": float(np.exp(la + (lb - la) * i / (gap + 1))),
+                     "imputed": True}
+                )
+    if rows:
+        g = pd.concat([g, pd.DataFrame(rows)], ignore_index=True).sort_values("year")
+    return g
+
+
 def clean(df, min_years=MIN_YEARS, min_last_year=MIN_LAST_YEAR):
     df = df[df["code"].astype("string").str.match(CODE_RE).fillna(False).astype(bool)]
     kept, excluded = [], []
     for code, g in df.groupby("code", sort=True):
-        run = _trim_to_last_run(g)
+        run = _trim_to_last_run(_fill_short_gaps(g, MAX_GAP_FILL))
         entity = run["entity"].iloc[0]
         if len(run) < min_years:
             reason = "too_short"
@@ -59,13 +78,13 @@ def clean(df, min_years=MIN_YEARS, min_last_year=MIN_LAST_YEAR):
         elif (run["rate"] <= 0).any():
             reason = "nonpositive_rate"
         else:
-            kept.append(run[["entity", "code", "year", "rate"]])
+            kept.append(run[["entity", "code", "year", "rate", "imputed"]])
             continue
         excluded.append({"code": code, "entity": entity, "reason": reason})
     kept_df = (
         pd.concat(kept, ignore_index=True)
         if kept
-        else pd.DataFrame(columns=["entity", "code", "year", "rate"])
+        else pd.DataFrame(columns=["entity", "code", "year", "rate", "imputed"])
     )
     return kept_df, pd.DataFrame(excluded, columns=["code", "entity", "reason"])
 

@@ -10,6 +10,7 @@ USER_AGENT = "Research data fetch/1.0"
 # Country eligibility
 MIN_YEARS = 30
 MIN_LAST_YEAR = 2018
+MAX_GAP_FILL = 2  # internal gaps of at most this many years are interpolated
 
 # Rolling-origin backtest
 MIN_TRAIN = 20

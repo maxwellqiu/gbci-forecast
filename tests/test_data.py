@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from gbci.data import attach_groups, clean, to_long
 
@@ -64,3 +65,33 @@ def test_attach_groups_unclassified():
     row = out[out["code"] == "ZZZ"].iloc[0]
     assert row["region"] == row["income"] == "Unclassified"
     assert out[out["code"] == "CAN"].iloc[0]["region"] == "North America"
+
+
+def test_fills_short_gap():
+    df = _frame("AUS", list(range(1960, 1991)) + list(range(1993, 2021)))
+    df.loc[df["year"] <= 1990, "rate"] = 10.0
+    df.loc[df["year"] >= 1993, "rate"] = 40.0
+    kept, excl = clean(df)
+    assert excl.empty
+    assert sorted(kept["year"]) == list(range(1960, 2021))
+    k = kept.set_index("year")
+    assert k.loc[1991, "rate"] == pytest.approx(np.exp(np.log(10) + (np.log(40) - np.log(10)) / 3))
+    assert k.loc[1992, "rate"] == pytest.approx(np.exp(np.log(10) + 2 * (np.log(40) - np.log(10)) / 3))
+    assert set(k.index[k["imputed"]]) == {1991, 1992}
+    assert kept["imputed"].dtype == bool
+
+
+def test_long_gap_not_filled():
+    df = _frame("DDD", list(range(1960, 1991)) + list(range(1994, 2021)))
+    kept, excl = clean(df)
+    assert kept.empty
+    assert excl["reason"].tolist() == ["too_short"]
+
+
+def test_nonpositive_outside_run_not_excluded():
+    df = _frame("EEE", list(range(1950, 1951)) + list(range(1960, 2021)))
+    df.loc[df["year"] == 1950, "rate"] = 0.0
+    kept, excl = clean(df)
+    assert excl.empty
+    assert set(kept["code"]) == {"EEE"}
+    assert kept["year"].min() == 1960
