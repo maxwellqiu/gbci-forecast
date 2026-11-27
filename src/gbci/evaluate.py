@@ -50,6 +50,13 @@ def score(bt: pd.DataFrame, scales: pd.DataFrame, models: list[str]) -> pd.DataF
 
 
 def country_dm(bt: pd.DataFrame, model_a: str, model_b: str, h: int, loss: str = "squared") -> dict:
+    """Country-level DM-type test of model_a against model_b at horizon h.
+
+    Per country, the loss difference loss(model_a) - loss(model_b) on the rate scale is
+    averaged over origins; ``mean_d`` is the mean of those country differences and ``t``
+    its one-sample t statistic. Negative mean_d / t means model_a is more accurate.
+    p_wilcoxon is the signed-rank test on the same country differences.
+    """
     if loss not in ("squared", "absolute"):
         raise ValueError(f"unknown loss {loss!r}")
     d = bt[bt.h == h]

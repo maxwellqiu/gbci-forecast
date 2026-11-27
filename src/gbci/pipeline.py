@@ -165,16 +165,22 @@ def _read_backtest(run: Run, h: int) -> pd.DataFrame:
 
 
 def _dm_table(bt: pd.DataFrame, cands, best: str, horizons) -> pd.DataFrame:
+    """Each candidate vs the selected model and vs drift, per horizon and loss.
+
+    mean_loss_diff_model_minus_ref = mean over countries of loss(model) - loss(reference);
+    negative (and negative t) means ``model`` is more accurate than ``reference``.
+    """
     rows = []
     refs = [best] + (["drift"] if "drift" in cands and best != "drift" else [])
     for h in horizons:
         for ref in refs:
             for m in cands:
-                if m == ref:
-                    continue
+                if m == ref or (ref == "drift" and m == best):
+                    continue  # self-comparison, or the mirror of (drift vs best)
                 for loss in ("squared", "absolute"):
                     r = country_dm(bt, m, ref, h=h, loss=loss)
-                    rows.append(dict(h=h, model=m, reference=ref, loss=loss, **r))
+                    rows.append(dict(h=h, model=m, reference=ref, loss=loss,
+                                     mean_loss_diff_model_minus_ref=r.pop("mean_d"), **r))
     return pd.DataFrame(rows)
 
 
@@ -258,7 +264,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("stage", choices=[*STAGES, "all"])
     ap.add_argument("--dataset", choices=sorted(PROFILES), default="who")
     ap.add_argument("--refresh", action="store_true", help="re-download raw snapshots (data stage)")
-    ap.add_argument("--out", type=Path, default=OUTPUTS, help="output root (default: outputs)")
+    ap.add_argument("--out", type=Path, default=None, help=f"output root (default: {OUTPUTS})")
     ap.add_argument("--models", help="comma-separated subset of models")
     return ap.parse_args(argv)
 
@@ -270,8 +276,11 @@ def main(argv=None) -> None:
     try:
         requested = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
         profile = PROFILES[args.dataset]
-        run = Run(args.dataset, profile, Path(args.out) / args.dataset,
+        run = Run(args.dataset, profile, Path(args.out or OUTPUTS) / args.dataset,
                   model_set(profile, requested), args.refresh)
+        if requested is not None and args.out is None:
+            print(f"warning: --models without --out is overwriting the official outputs in "
+                  f"{run.out}/ with a model subset; pass --out DIR to keep them")
         stages = STAGES if args.stage == "all" else (args.stage,)
         for stage in stages:
             t0 = time.perf_counter()

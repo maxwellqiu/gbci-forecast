@@ -35,6 +35,9 @@ def test_pipeline_smoke(tmp_path, synthetic_long):
     assert set(t1.model) == {"naive", "drift"}
     t2 = pd.read_csv(d / "tables" / "T2_dm.csv")
     assert (t2.model != t2.reference).all() and sorted(t2.h.unique()) == [1, 5, 10]
+    assert "mean_loss_diff_model_minus_ref" in t2.columns and "mean_d" not in t2.columns
+    pairs = set(zip(t2.model, t2.reference))
+    assert not any((b, a) in pairs for a, b in pairs)  # no mirrored duplicates
     bt = pd.read_csv(d / "backtest_h10.csv")
     assert "ensemble" not in set(bt.model)  # members not all in the model set
 
@@ -75,3 +78,13 @@ def test_unknown_model_rejected(tmp_path, capsys):
         main(["backtest", "--out", str(tmp_path), "--models", "naive,bogus"])
     assert e.value.code != 0
     assert "bogus" in capsys.readouterr().err
+
+
+def test_subset_without_out_warns(tmp_path, monkeypatch, synthetic_long, capsys):
+    monkeypatch.chdir(tmp_path)
+    d = tmp_path / "outputs" / "who"
+    d.mkdir(parents=True)
+    synthetic_long.to_csv(d / "clean_long.csv", index=False)
+    main(["backtest", "--models", "naive,drift"])
+    out = capsys.readouterr().out
+    assert "warning" in out.lower() and "overwrit" in out.lower()

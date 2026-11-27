@@ -95,10 +95,16 @@ from OWID, Eurostat and the World Bank. Outputs go to `outputs/<dataset>/`:
 | Stage | Files |
 |---|---|
 | `data` | `clean_long.csv` (log rate), `exclusions.csv`, `groups.csv` |
-| `backtest` | `backtest_h10.csv` (all models), `backtest_h15.csv` (long-horizon supplement) |
-| `evaluate` | `tables/T1_scores.csv` (MAE, RMSE, sMAPE, MASE, 80/95% coverage at h = 1, 5, 10), `tables/T2_dm.csv` (country-level Diebold–Mariano-type tests against the selected model and drift), `tables/T4_hybrid.csv`, `tables/T5_long_h.csv`, `selection.json` |
+| `backtest` | `backtest_h10.csv` (all models; `backtest_h3.csv` for eurostat), `backtest_h15.csv` (long-horizon supplement, who only) |
+| `evaluate` | `tables/T1_scores.csv` (MAE, RMSE, sMAPE, MASE, 80/95% coverage at h = 1, 5, 10; eurostat h = 1, 2, 3), `tables/T2_dm.csv` (country-level Diebold–Mariano-type tests against the selected model and drift), `tables/T4_hybrid.csv`, `tables/T5_long_h.csv`, `selection.json` |
 | `project` | `tables/T3_assessment_{main,second_best,covid}.csv`, `projection_main.csv` |
 | `report` | `figures/F1`–`F6` (trajectories, MASE by horizon, coverage, on-track probability by region, fan charts, sensitivity) |
+
+In `T2_dm.csv`, `mean_loss_diff_model_minus_ref` is the mean over countries of
+loss(`model`) − loss(`reference`) on the rate scale (squared or absolute error, column
+`loss`). Negative mean_loss_diff_model_minus_ref (and t) means `model` is more accurate
+than `reference`. Running a stage with `--models` but without `--out` overwrites the
+official outputs (the CLI prints a warning).
 
 ## How the model is chosen
 
