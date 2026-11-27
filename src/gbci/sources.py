@@ -1,0 +1,165 @@
+"""Validation datasets (GBD, Eurostat) and the unified dataset loader."""
+import json
+import logging
+from pathlib import Path
+
+import pandas as pd
+
+from gbci.config import DATA_RAW, PROFILES
+from gbci.data import _download, clean, read_owid, to_long
+
+log = logging.getLogger(__name__)
+
+EUROSTAT_URL = (
+    "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/"
+    "hlth_cd_asdr2?format=JSON&icd10=C50&sex=F&unit=RT&age=TOTAL&lang=en"
+)
+GBD_FILE = "gbd2023_breast_female_asr.csv"
+
+# GBD location spellings that differ from the World Bank names.
+GBD_NAME_OVERRIDES = {
+    "United States of America": "USA",
+    "Russian Federation": "RUS",
+    "Iran (Islamic Republic of)": "IRN",
+    "Republic of Korea": "KOR",
+    "Türkiye": "TUR",
+    "Viet Nam": "VNM",
+    "Bolivia (Plurinational State of)": "BOL",
+    "Venezuela (Bolivarian Republic of)": "VEN",
+    "United Republic of Tanzania": "TZA",
+    "Democratic People's Republic of Korea": "PRK",
+    "Lao People's Democratic Republic": "LAO",
+    "Republic of Moldova": "MDA",
+    "Syrian Arab Republic": "SYR",
+    "Egypt": "EGY",
+    "Yemen": "YEM",
+    "Gambia": "GMB",
+    "The Gambia": "GMB",
+    "The Bahamas": "BHS",
+    "Bahamas": "BHS",
+    "Congo": "COG",
+    "Democratic Republic of the Congo": "COD",
+    "Côte d'Ivoire": "CIV",
+    "Cote d'Ivoire": "CIV",
+    "Cabo Verde": "CPV",
+    "Czechia": "CZE",
+    "Slovakia": "SVK",
+    "Kyrgyzstan": "KGZ",
+    "Brunei Darussalam": "BRN",
+    "Micronesia (Federated States of)": "FSM",
+    "Saint Lucia": "LCA",
+    "Saint Kitts and Nevis": "KNA",
+    "Saint Vincent and the Grenadines": "VCT",
+    "Taiwan (Province of China)": "TWN",
+    "Palestine": "PSE",
+    "Hong Kong Special Administrative Region of China": "HKG",
+    "Macao Special Administrative Region of China": "MAC",
+    "Timor-Leste": "TLS",
+    "North Macedonia": "MKD",
+    "Eswatini": "SWZ",
+    "Turkey": "TUR",
+    "Netherlands": "NLD",
+}
+
+
+def _wb_records(wb_groups_json: Path) -> list[dict]:
+    return json.loads(Path(wb_groups_json).read_text())[1]
+
+
+def gbd_iso_map(wb_groups_json: Path) -> dict[str, str]:
+    m = {r["name"].strip(): r["id"] for r in _wb_records(wb_groups_json)}
+    m.update(GBD_NAME_OVERRIDES)
+    return m
+
+
+def read_gbd(path: Path, iso_map: dict[str, str]) -> pd.DataFrame:
+    df = pd.read_csv(path)
+    for col, val in [
+        ("measure_name", "Deaths"),
+        ("sex_name", "Female"),
+        ("age_name", "Age-standardized"),
+        ("cause_name", "Breast cancer"),
+        ("metric_name", "Rate"),
+    ]:
+        df = df[df[col] == val]
+        if df.empty:
+            raise ValueError(f"GBD file has no rows with {col} == {val!r}")
+    code = df["location_name"].map(iso_map)
+    dropped = sorted(df.loc[code.isna(), "location_name"].unique())
+    if dropped:
+        log.info("GBD: dropped %d unmapped locations: %s", len(dropped), dropped)
+    df = df.assign(code=code)[code.notna()]
+    return pd.DataFrame(
+        {
+            "entity": df["location_name"].to_numpy(),
+            "code": df["code"].to_numpy(),
+            "year": df["year"].astype(int).to_numpy(),
+            "rate": df["val"].astype(float).to_numpy(),
+        }
+    )
+
+
+def fetch_eurostat(out_path: Path) -> Path:
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(_download(EUROSTAT_URL))
+    return out_path
+
+
+def _latest(raw_dir: Path, pattern: str) -> Path:
+    files = sorted(Path(raw_dir).glob(pattern))
+    if not files:
+        raise FileNotFoundError(f"no {pattern} in {raw_dir}")
+    return files[-1]
+
+
+def read_eurostat(path: Path, wb_groups_json: Path | None = None) -> pd.DataFrame:
+    if wb_groups_json is None:
+        wb_groups_json = _latest(DATA_RAW, "wb_countries_*.json")
+    iso3 = {r["iso2Code"]: r["id"] for r in _wb_records(wb_groups_json)}
+    iso3.update({"EL": "GRC", "UK": "GBR"})
+    names = {r["id"]: r["name"].strip() for r in _wb_records(wb_groups_json)}
+
+    d = json.loads(Path(path).read_text())
+    ids, sizes = d["id"], d["size"]
+    cats = {k: list(d["dimension"][k]["category"]["index"]) for k in ids}
+    gi, ti = ids.index("geo"), ids.index("time")
+    rows = []
+    for flat, val in d["value"].items():
+        rem, idx = int(flat), []
+        for s in reversed(sizes):
+            idx.append(rem % s)
+            rem //= s
+        idx.reverse()
+        geo = cats["geo"][idx[gi]]
+        if len(geo) != 2 or geo not in iso3:
+            continue
+        code = iso3[geo]
+        rows.append((names.get(code, geo), code, int(cats["time"][idx[ti]]), float(val)))
+    return pd.DataFrame(rows, columns=["entity", "code", "year", "rate"])
+
+
+def load_long(dataset: str, raw_dir: Path = DATA_RAW) -> tuple[pd.DataFrame, pd.DataFrame]:
+    raw_dir = Path(raw_dir)
+    profile = PROFILES[dataset]
+    if dataset == "who":
+        df = read_owid(_latest(raw_dir, "owid_breast_*.csv"))
+    elif dataset == "gbd":
+        path = raw_dir / GBD_FILE
+        if not path.exists():
+            raise FileNotFoundError(
+                f"{path} not found. Download the GBD 2023 Results export "
+                "(Deaths, Female, Age-standardized, Breast cancer, Rate, all "
+                "countries and years) from the IHME GBD Results tool and save it "
+                "there; see the README section on GBD data."
+            )
+        df = read_gbd(path, gbd_iso_map(_latest(raw_dir, "wb_countries_*.json")))
+    elif dataset == "eurostat":
+        df = read_eurostat(
+            _latest(raw_dir, "eurostat_breast_*.json"),
+            _latest(raw_dir, "wb_countries_*.json"),
+        )
+    else:
+        raise ValueError(f"unknown dataset {dataset!r}")
+    kept, excl = clean(df, profile.min_years, profile.min_last_year)
+    return to_long(kept), excl

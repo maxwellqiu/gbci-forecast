@@ -1,4 +1,5 @@
 """Pipeline constants. Values are pre-registered; do not tune after seeing results."""
+from dataclasses import dataclass
 from pathlib import Path
 
 OWID_URL = (
@@ -37,3 +38,36 @@ CANDIDATES = (
 SEED = 42
 DATA_RAW = Path("data/raw")
 OUTPUTS = Path("outputs")
+
+
+@dataclass(frozen=True)
+class DatasetProfile:
+    name: str
+    min_years: int
+    min_last_year: int
+    origins: tuple[int, ...]
+    horizon: int
+    min_train: int
+    long_horizon: int | None
+    long_origins: tuple[int, ...] | None
+    long_min_years: int | None
+    conformal_h_cal: int
+    conformal_min_fit: int
+    project: bool
+    exclude_models: tuple[str, ...]
+
+
+PROFILES = {
+    "who": DatasetProfile(
+        "who", MIN_YEARS, MIN_LAST_YEAR, ORIGINS, HORIZON, MIN_TRAIN,
+        LONG_HORIZON, LONG_ORIGINS, LONG_MIN_YEARS, 10, 15, True, (),
+    ),
+    "gbd": DatasetProfile(
+        "gbd", 30, 2018, (2009, 2010, 2011, 2012, 2013), 10, 20,
+        None, None, None, 10, 10, True, (),
+    ),
+    "eurostat": DatasetProfile(
+        "eurostat", 12, 2020, (2018, 2019, 2020), 3, 8,
+        None, None, None, 3, 5, False, ("hybrid", "mlp"),
+    ),
+}
