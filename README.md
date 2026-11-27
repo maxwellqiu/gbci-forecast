@@ -74,6 +74,19 @@ model and fill both the best and second-best slots. The short Eurostat series us
 LightGBM lags 1–2 instead of 1–5 (a per-dataset setting in `config.py`). GBD results
 need the manual download above.
 
+### Cross-dataset validation
+
+`python -m gbci.pipeline crossdataset` (or `make crossdataset`; `make all-datasets` runs every
+dataset first) reads whichever datasets have outputs under `outputs/` and writes
+`outputs/cross/`: `T6_ranks.csv` (candidate MASE ranks at each dataset's own horizon, ties
+averaged), `T6b_rank_agreement.csv` (Spearman rho per dataset pair on shared models; NaN with
+fewer than 3), and, when both WHO and GBD assessments exist, `T7_who_vs_gbd.json` (Pearson r,
+Cohen's kappa and share of identical on-track classes for 2040, p >= 0.5) and
+`F7_who_vs_gbd_p.png`. It needs at least two datasets. Current result: WHO (h=10) vs Eurostat
+(h=3) gives Spearman rho = -0.23 over 8 shared models, so the model ranking does not carry
+over between these two datasets; note that the horizons and series lengths differ. The
+WHO vs GBD comparison runs once the IHME file is downloaded.
+
 ## Reproduce
 
 Requires Python 3.11.

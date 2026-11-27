@@ -1,10 +1,11 @@
 """Command-line pipeline.
 
-    python -m gbci.pipeline {data,backtest,evaluate,project,report,all}
+    python -m gbci.pipeline {data,backtest,evaluate,project,report,all,crossdataset}
         [--dataset who|gbd|eurostat] [--refresh] [--out DIR] [--models a,b,...]
 
 Every stage reads its settings from ``PROFILES[dataset]`` and writes under
-``<out>/<dataset>/`` (default ``outputs/<dataset>/``).
+``<out>/<dataset>/`` (default ``outputs/<dataset>/``). ``crossdataset`` compares whatever
+datasets already have outputs under ``<out>/`` and writes ``<out>/cross/``.
 """
 import argparse
 import math
@@ -259,9 +260,48 @@ STAGE_FUNCS = {"data": stage_data, "backtest": stage_backtest, "evaluate": stage
                "project": stage_project, "report": stage_report}
 
 
+# ---------------------------------------------------------------- crossdataset
+
+def stage_crossdataset(out: Path) -> None:
+    import json
+
+    from gbci.crossval import assessment_agreement, rank_agreement, rank_table
+
+    scores, hs = {}, {}
+    for ds in PROFILES:
+        t1, sel = out / ds / "tables" / "T1_scores.csv", out / ds / "selection.json"
+        if t1.exists() and sel.exists():
+            scores[ds] = pd.read_csv(t1)
+            hs[ds] = int(json.loads(sel.read_text())["h"])
+    if len(scores) < 2:
+        raise PipelineError(f"crossdataset needs outputs for at least 2 datasets under {out}/ "
+                            f"(found: {sorted(scores) or 'none'}); run `all` per dataset first")
+    ranks = rank_table(scores, CANDIDATES, hs)
+    agree = rank_agreement(ranks)
+    cross = out / "cross"
+    _write(ranks, cross / "T6_ranks.csv")
+    _write(agree, cross / "T6b_rank_agreement.csv")
+    print(f"[crossdataset] datasets: {', '.join(scores)} -> {cross}")
+    for r in agree.itertuples():
+        print(f"  Spearman {r.ds_a} vs {r.ds_b}: rho={r.spearman_rho:.3f} (n_models={r.n_models})")
+
+    t3 = {ds: out / ds / "tables" / "T3_assessment_main.csv" for ds in ("who", "gbd")}
+    if not all(p.exists() for p in t3.values()):
+        print("  T7/F7 skipped: GBD outputs are missing (need who and gbd "
+              "tables/T3_assessment_main.csv); run the gbd pipeline once the IHME file is in place")
+        return
+    a, b = (pd.read_csv(t3[d], dtype={"unique_id": str}) for d in ("who", "gbd"))
+    res = assessment_agreement(a, b, year=END_YEAR)
+    (cross / "T7_who_vs_gbd.json").write_text(json.dumps(res, indent=2))
+    from gbci.report import plot_who_vs_gbd
+
+    plot_who_vs_gbd(a, b, END_YEAR, cross / "F7_who_vs_gbd_p.png")
+    print(f"  WHO vs GBD p_on_track {END_YEAR}: {res}")
+
+
 def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="python -m gbci.pipeline", description=__doc__.split("\n")[0])
-    ap.add_argument("stage", choices=[*STAGES, "all"])
+    ap.add_argument("stage", choices=[*STAGES, "all", "crossdataset"])
     ap.add_argument("--dataset", choices=sorted(PROFILES), default="who")
     ap.add_argument("--refresh", action="store_true", help="re-download raw snapshots (data stage)")
     ap.add_argument("--out", type=Path, default=None, help=f"output root (default: {OUTPUTS})")
@@ -274,6 +314,9 @@ def main(argv=None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)  # progress lines appear in logs as they happen
     try:
+        if args.stage == "crossdataset":
+            stage_crossdataset(Path(args.out or OUTPUTS))
+            return
         requested = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
         profile = PROFILES[args.dataset]
         run = Run(args.dataset, profile, Path(args.out or OUTPUTS) / args.dataset,

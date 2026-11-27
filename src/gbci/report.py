@@ -255,3 +255,24 @@ def make_report(out: Path, profile: DatasetProfile) -> tuple[list[Path], list[st
         out, t3["main"], {"Pre-COVID data only (<= 2019)": t3["covid"],
                           f"Second-best model ({sel.get('second', '?')})": t3["second_best"]}, year))
     return written, skipped
+
+
+def plot_who_vs_gbd(a: pd.DataFrame, b: pd.DataFrame, year: int, path: Path) -> None:
+    """F7: p(on track in ``year``) per country, WHO (x) against GBD (y)."""
+    def pick(t):
+        t = t[t.year == year].drop_duplicates("unique_id")
+        return t.set_index("unique_id")["p_on_track"]
+
+    m = pd.concat([pick(a), pick(b)], axis=1, join="inner", keys=["who", "gbd"]).dropna()
+    fig, ax = plt.subplots(figsize=(5, 5))
+    ax.plot([0, 1], [0, 1], color=GRID, lw=1.5, zorder=1)
+    ax.axhline(0.5, color=GRID, lw=0.8)
+    ax.axvline(0.5, color=GRID, lw=0.8)
+    ax.scatter(m.who, m.gbd, s=14, color=BLUE, alpha=0.7, zorder=2)
+    ax.set(xlim=(-0.02, 1.02), ylim=(-0.02, 1.02), xlabel=f"WHO: P(on track by {year})",
+           ylabel=f"GBD: P(on track by {year})", title=f"WHO vs GBD ({len(m)} countries)")
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=DPI, bbox_inches="tight")
+    plt.close(fig)
