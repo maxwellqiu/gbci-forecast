@@ -40,6 +40,9 @@ def test_pipeline_smoke(tmp_path, synthetic_long):
     t2 = pd.read_csv(d / "tables" / "T2_dm.csv")
     assert (t2.model != t2.reference).all() and sorted(t2.h.unique()) == [1, 5, 10]
     assert "mean_loss_diff_model_minus_ref" in t2.columns and "mean_d" not in t2.columns
+    assert "p_t_holm" in t2.columns
+    ok = t2.dropna(subset=["p_t"])
+    assert ((ok.p_t_holm >= ok.p_t - 1e-12) & (ok.p_t_holm <= 1)).all()
     pairs = set(zip(t2.model, t2.reference))
     assert not any((b, a) in pairs for a, b in pairs)  # no mirrored duplicates
     bt = pd.read_csv(d / "backtest_h10.csv")

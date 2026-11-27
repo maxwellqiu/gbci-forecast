@@ -137,3 +137,32 @@ def test_score_keeps_keys_with_common_gap():
     s = score(bt, _scales(), ["a", "b"]).set_index(["model", "h"])
     assert s.loc[("a", 1), "n"] == 2 and s.loc[("a", 3), "n"] == 2
     assert s.loc[("a", 2), "n"] == 1 and s.loc[("b", 2), "n"] == 1
+
+
+def test_holm_adjust():
+    from gbci.evaluate import holm
+    out = holm(pd.Series([0.01, 0.04, 0.03, np.nan, 0.5]))
+    np.testing.assert_allclose(out.to_numpy(), [0.04, 0.09, 0.09, np.nan, 0.5])
+    assert holm(pd.Series([0.6, 0.7])).tolist() == [1.0, 1.0]
+
+
+def test_country_dm_averages_origins_per_country():
+    from scipy import stats
+    rows = []
+    # per country two origins with different loss differences; the test must use the
+    # per-country mean, not the 2n pooled (country, origin) differences.
+    diffs = {"c0": (1.0, 5.0), "c1": (0.5, 0.1), "c2": (2.0, -1.0), "c3": (0.2, 0.4)}
+    for u, (d1, d2) in diffs.items():
+        for o, d in ((2000, d1), (2002, d2)):
+            for m, e in (("a", np.sqrt(d + 10.0)), ("b", np.sqrt(10.0))):
+                rows.append(dict(unique_id=u, origin=o, ds=o + 1, h=1, model=m,
+                                 y_hat=np.log(10 + e), y=np.log(10.0)))
+    bt = pd.DataFrame(rows)
+    r = country_dm(bt, "a", "b", h=1)
+    per_country = np.array([np.mean(v) for v in diffs.values()])
+    t = stats.ttest_1samp(per_country, 0)
+    assert r["n_countries"] == 4
+    assert r["mean_d"] == pytest.approx(per_country.mean())
+    assert r["t"] == pytest.approx(t.statistic) and r["p_t"] == pytest.approx(t.pvalue)
+    pooled = stats.ttest_1samp(np.ravel(list(diffs.values())), 0)
+    assert r["t"] != pytest.approx(pooled.statistic)

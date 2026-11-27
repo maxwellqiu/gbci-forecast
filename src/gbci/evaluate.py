@@ -1,4 +1,4 @@
-"""Scoring, country-clustered DM-type test and the pre-registered model selection."""
+"""Scoring, country-clustered DM-type test and the model selection rule fixed in advance."""
 import json
 import warnings
 from pathlib import Path
@@ -56,7 +56,9 @@ def country_dm(bt: pd.DataFrame, model_a: str, model_b: str, h: int, loss: str =
     Per country, the loss difference loss(model_a) - loss(model_b) on the rate scale is
     averaged over origins; ``mean_d`` is the mean of those country differences and ``t``
     its one-sample t statistic. Negative mean_d / t means model_a is more accurate.
-    p_wilcoxon is the signed-rank test on the same country differences.
+    p_t is the primary (DM-type) p value; p_wilcoxon, the signed-rank test on the same
+    country differences, is a secondary robustness check. Countries share calendar
+    shocks, so treating them as independent may make both tests anti-conservative.
     """
     if loss not in ("squared", "absolute"):
         raise ValueError(f"unknown loss {loss!r}")
@@ -88,6 +90,17 @@ def country_dm(bt: pd.DataFrame, model_a: str, model_b: str, h: int, loss: str =
             pw = np.nan
     res.update(t=float(t.statistic), p_t=float(t.pvalue), p_wilcoxon=pw)
     return res
+
+
+def holm(p: pd.Series) -> pd.Series:
+    """Holm step-down adjusted p values; NaN stays NaN and is not counted in the family."""
+    p = pd.Series(p, dtype=float)
+    ok = p.dropna().sort_values(kind="mergesort")
+    m = len(ok)
+    adj = (ok * np.arange(m, 0, -1)).cummax().clip(upper=1.0)
+    out = pd.Series(np.nan, index=p.index)
+    out[adj.index] = adj
+    return out
 
 
 def _pick(df: pd.DataFrame, tol: float) -> str:

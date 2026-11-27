@@ -23,7 +23,9 @@ from gbci.config import (
     DatasetProfile,
 )
 from gbci.data import attach_groups, fetch_owid_snapshot, fetch_wb_groups, read_groups
-from gbci.evaluate import country_dm, mase_scales, read_selection, score, select_model, write_selection
+from gbci.evaluate import (
+    country_dm, holm, mase_scales, read_selection, score, select_model, write_selection,
+)
 from gbci.models.ensemble import add_ensemble
 from gbci.models.registry import get_forecaster
 from gbci.project import project, run_assessments, sensitivity_agreement
@@ -209,6 +211,7 @@ def _dm_table(bt: pd.DataFrame, cands, best: str, horizons) -> pd.DataFrame:
 
     mean_loss_diff_model_minus_ref = mean over countries of loss(model) - loss(reference);
     negative (and negative t) means ``model`` is more accurate than ``reference``.
+    p_t_holm is p_t Holm-adjusted over all comparisons at the same horizon and loss.
     """
     rows = []
     refs = [best] + (["drift"] if "drift" in cands and best != "drift" else [])
@@ -221,7 +224,11 @@ def _dm_table(bt: pd.DataFrame, cands, best: str, horizons) -> pd.DataFrame:
                     r = country_dm(bt, m, ref, h=h, loss=loss)
                     rows.append(dict(h=h, model=m, reference=ref, loss=loss,
                                      mean_loss_diff_model_minus_ref=r.pop("mean_d"), **r))
-    return pd.DataFrame(rows)
+    t2 = pd.DataFrame(rows)
+    if len(t2):
+        t2.insert(t2.columns.get_loc("p_t") + 1, "p_t_holm",
+                  t2.groupby(["h", "loss"], group_keys=False).p_t.apply(holm))
+    return t2
 
 
 def stage_evaluate(run: Run) -> None:
