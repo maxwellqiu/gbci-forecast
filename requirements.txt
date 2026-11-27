@@ -1,0 +1,9 @@
+pandas
+numpy
+scipy
+statsforecast
+mlforecast
+lightgbm
+torch
+matplotlib
+pytest
