@@ -19,14 +19,16 @@ import pandas as pd
 
 from gbci.backtest import run_backtest
 from gbci.config import (
-    CANDIDATES, CHECKPOINTS, DATA_RAW, ENSEMBLE_MEMBERS, OUTPUTS, PROFILES, DatasetProfile,
+    CANDIDATES, CHECKPOINTS, DATA_RAW, ENSEMBLE_MEMBERS, OUTPUTS, PROFILES,
+    DatasetProfile,
 )
 from gbci.data import attach_groups, fetch_owid_snapshot, fetch_wb_groups, read_groups
 from gbci.evaluate import country_dm, mase_scales, read_selection, score, select_model, write_selection
 from gbci.models.ensemble import add_ensemble
 from gbci.models.registry import get_forecaster
 from gbci.project import project, run_assessments
-from gbci.sources import _latest, fetch_eurostat, load_long
+from gbci.manifest import update_manifest
+from gbci.sources import fetch_eurostat, load_long, snapshot_path
 
 STAGES = ("data", "backtest", "evaluate", "project", "report")
 ALL_MODELS = (*CANDIDATES, "hybrid")
@@ -94,22 +96,42 @@ def _write(df: pd.DataFrame, path: Path) -> None:
 
 # ---------------------------------------------------------------- data
 
+def _today() -> str:
+    return date.today().isoformat()
+
+
 def _refresh(dataset: str) -> None:
-    today = date.today().isoformat()
+    """Download new dated snapshots next to the pinned ones; never overwrite a file."""
+    today = _today()
+    targets = {"wb": DATA_RAW / f"wb_countries_{today}.json"}
     if dataset == "who":
-        print(f"  downloaded {fetch_owid_snapshot(DATA_RAW, today)}")
+        targets["owid"] = DATA_RAW / f"owid_breast_{today}.csv"
     elif dataset == "eurostat":
-        print(f"  downloaded {fetch_eurostat(DATA_RAW / f'eurostat_breast_{today}.json')}")
+        targets["eurostat"] = DATA_RAW / f"eurostat_breast_{today}.json"
     else:
         print("  gbd: no automatic download (IHME terms); see README for manual steps")
-    print(f"  downloaded {fetch_wb_groups(DATA_RAW / f'wb_countries_{today}.json')}")
+    existing = [str(p) for p in targets.values() if p.exists()]
+    if existing:
+        raise PipelineError(f"{', '.join(existing)} already exists; refusing to overwrite a "
+                            "snapshot (delete it by hand if you really mean to re-download)")
+    for key, path in targets.items():
+        if key == "owid":
+            fetch_owid_snapshot(DATA_RAW, today)
+        elif key == "eurostat":
+            fetch_eurostat(path)
+        else:
+            fetch_wb_groups(path)
+        print(f"  downloaded {path}")
+    print("  note: the pipeline reads only the pinned snapshots; to use the new files set "
+          + ", ".join(f"config.SNAPSHOTS[{k!r}] = {p.name!r}" for k, p in targets.items())
+          + " in src/gbci/config.py")
 
 
 def stage_data(run: Run) -> None:
     if run.refresh:
         _refresh(run.dataset)
     long_df, excl, imp = load_long(run.dataset)
-    groups = read_groups(_latest(DATA_RAW, "wb_countries_*.json"))
+    groups = read_groups(snapshot_path("wb"))
     codes = pd.DataFrame({"code": sorted(long_df.unique_id.unique())})
     _write(long_df, run.out / "clean_long.csv")
     _write(excl, run.out / "exclusions.csv")
@@ -328,7 +350,9 @@ def main(argv=None) -> None:
         sys.stdout.reconfigure(line_buffering=True)  # progress lines appear in logs as they happen
     try:
         if args.stage == "crossdataset":
-            stage_crossdataset(Path(args.out or OUTPUTS))
+            out = Path(args.out or OUTPUTS)
+            stage_crossdataset(out)
+            update_manifest(out / "cross", "crossdataset", None)
             return
         requested = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
         profile = PROFILES[args.dataset]
@@ -341,8 +365,9 @@ def main(argv=None) -> None:
         for stage in stages:
             t0 = time.perf_counter()
             STAGE_FUNCS[stage](run)
+            update_manifest(run.out, stage, run.dataset)
             print(f"  ({stage}: {time.perf_counter() - t0:.1f}s)")
-    except (PipelineError, FileNotFoundError) as e:
+    except (PipelineError, FileNotFoundError, FileExistsError) as e:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(1)
 

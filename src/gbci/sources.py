@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from gbci.config import DATA_RAW, PROFILES
-from gbci.data import _download, clean, imputations, read_owid, to_long
+from gbci.config import DATA_RAW, PROFILES, SNAPSHOTS
+from gbci.data import _download, clean, imputations, read_owid, to_long, write_new
 
 log = logging.getLogger(__name__)
 
@@ -92,21 +92,23 @@ def read_gbd(path: Path, iso_map: dict[str, str]) -> pd.DataFrame:
 
 def fetch_eurostat(out_path: Path) -> Path:
     out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(_download(EUROSTAT_URL))
-    return out_path
+    if out_path.exists():
+        raise FileExistsError(f"{out_path} already exists; refusing to overwrite a snapshot")
+    return write_new(out_path, _download(EUROSTAT_URL))
 
 
-def _latest(raw_dir: Path, pattern: str) -> Path:
-    files = sorted(Path(raw_dir).glob(pattern))
-    if not files:
-        raise FileNotFoundError(f"no {pattern} in {raw_dir}")
-    return files[-1]
+def snapshot_path(key: str, raw_dir: Path = DATA_RAW) -> Path:
+    """The pinned snapshot ``config.SNAPSHOTS[key]`` under ``raw_dir``; it must exist."""
+    path = Path(raw_dir) / SNAPSHOTS[key]
+    if not path.exists():
+        raise FileNotFoundError(
+            f"pinned snapshot {path} not found (config.SNAPSHOTS[{key!r}] = {SNAPSHOTS[key]!r})")
+    return path
 
 
 def read_eurostat(path: Path, wb_groups_json: Path | None = None) -> pd.DataFrame:
     if wb_groups_json is None:
-        wb_groups_json = _latest(DATA_RAW, "wb_countries_*.json")
+        wb_groups_json = snapshot_path("wb")
     records = _wb_records(wb_groups_json)
     iso3 = {r["iso2Code"]: r["id"] for r in records}
     iso3.update({"EL": "GRC", "UK": "GBR"})
@@ -137,7 +139,7 @@ def load_long(dataset: str, raw_dir: Path = DATA_RAW
     raw_dir = Path(raw_dir)
     profile = PROFILES[dataset]
     if dataset == "who":
-        df = read_owid(_latest(raw_dir, "owid_breast_*.csv"))
+        df = read_owid(snapshot_path("owid", raw_dir))
     elif dataset == "gbd":
         path = raw_dir / GBD_FILE
         if not path.exists():
@@ -150,11 +152,11 @@ def load_long(dataset: str, raw_dir: Path = DATA_RAW
                 "Year = 1990-2023. Download the CSV, rename it to "
                 f"{GBD_FILE} and place it in {raw_dir}/."
             )
-        df = read_gbd(path, gbd_iso_map(_latest(raw_dir, "wb_countries_*.json")))
+        df = read_gbd(path, gbd_iso_map(snapshot_path("wb", raw_dir)))
     elif dataset == "eurostat":
         df = read_eurostat(
-            _latest(raw_dir, "eurostat_breast_*.json"),
-            _latest(raw_dir, "wb_countries_*.json"),
+            snapshot_path("eurostat", raw_dir),
+            snapshot_path("wb", raw_dir),
         )
     else:
         raise ValueError(f"unknown dataset {dataset!r}")

@@ -18,12 +18,23 @@ def _download(url: str) -> bytes:
         return resp.read()
 
 
-def fetch_owid_snapshot(out_dir: Path, today: str) -> Path:
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"owid_breast_{today}.csv"
-    path.write_bytes(_download(OWID_URL))
+def write_new(path: Path, data: bytes) -> Path:
+    """Write ``data`` to a file that must not exist yet (snapshots are never overwritten)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(path, "xb") as f:
+            f.write(data)
+    except FileExistsError:
+        raise FileExistsError(f"{path} already exists; refusing to overwrite a snapshot") from None
     return path
+
+
+def fetch_owid_snapshot(out_dir: Path, today: str) -> Path:
+    path = Path(out_dir) / f"owid_breast_{today}.csv"
+    if path.exists():
+        raise FileExistsError(f"{path} already exists; refusing to overwrite a snapshot")
+    return write_new(path, _download(OWID_URL))
 
 
 def read_owid(path: Path) -> pd.DataFrame:
@@ -122,13 +133,13 @@ def to_long(df) -> pd.DataFrame:
 
 def fetch_wb_groups(out_path: Path) -> Path:
     out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.exists():
+        raise FileExistsError(f"{out_path} already exists; refusing to overwrite a snapshot")
     payload = json.loads(_download(WB_URL))
     meta, records = payload[0], payload[1]
     if meta.get("pages", 1) != 1 or len(records) != meta.get("total"):
         raise RuntimeError(f"World Bank response incomplete: {meta}")
-    out_path.write_text(json.dumps(payload, ensure_ascii=False))
-    return out_path
+    return write_new(out_path, json.dumps(payload, ensure_ascii=False).encode())
 
 
 def read_groups(path: Path) -> pd.DataFrame:

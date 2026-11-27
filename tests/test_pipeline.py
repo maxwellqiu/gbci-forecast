@@ -108,3 +108,65 @@ def test_data_stage_writes_outputs(tmp_path, monkeypatch, capsys):
     assert set(groups.code) == set(long_df.unique_id)
     out = capsys.readouterr().out
     assert "66 imputed country-years in 22 countries" in out
+
+
+def test_stages_write_manifest(tmp_path, monkeypatch):
+    import hashlib
+
+    from gbci.config import SNAPSHOTS
+    monkeypatch.chdir(REPO)
+    main(["data", "--dataset", "who", "--out", str(tmp_path)])
+    main(["backtest", "--dataset", "who", "--out", str(tmp_path), "--models", "naive,drift"])
+    man = json.loads((tmp_path / "who" / "manifest.json").read_text())
+    assert set(man["stages"]) == {"data", "backtest"}
+    assert man["git_sha"] and isinstance(man["git_sha"], str)
+    assert man["python"].startswith("3.")
+    assert set(man["packages"]) >= {"pandas", "numpy", "statsforecast", "mlforecast",
+                                     "lightgbm", "torch"}
+    snaps = man["snapshots"]
+    assert set(snaps) == {"owid", "wb"}
+    for key in ("owid", "wb"):
+        p = REPO / snaps[key]["path"]
+        assert p.name == SNAPSHOTS[key]
+        assert snaps[key]["sha256"] == hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def _fake_downloads(monkeypatch):
+    payload = json.dumps([{"pages": 1, "total": 0}, []]).encode()
+    fake = lambda url: payload if "worldbank" in url else b"new"  # noqa: E731
+    monkeypatch.setattr("gbci.data._download", fake)
+    monkeypatch.setattr("gbci.sources._download", fake)
+
+
+def test_refresh_writes_new_dated_file_and_keeps_pinned(tmp_path, monkeypatch, capsys):
+    import shutil
+
+    from gbci.config import SNAPSHOTS
+    raw = tmp_path / "data" / "raw"
+    raw.mkdir(parents=True)
+    for name in SNAPSHOTS.values():
+        shutil.copy(REPO / "data" / "raw" / name, raw / name)
+    monkeypatch.chdir(tmp_path)
+    _fake_downloads(monkeypatch)
+    monkeypatch.setattr("gbci.pipeline._today", lambda: "2099-01-01")
+    main(["data", "--dataset", "who", "--refresh", "--out", str(tmp_path / "out")])
+    assert (raw / "owid_breast_2099-01-01.csv").read_bytes() == b"new"
+    assert (raw / "wb_countries_2099-01-01.json").exists()
+    out = capsys.readouterr().out
+    assert "config.SNAPSHOTS" in out
+    assert pd.read_csv(tmp_path / "out" / "who" / "clean_long.csv").unique_id.nunique() == 62
+
+
+def test_refresh_refuses_to_overwrite(tmp_path, monkeypatch, capsys):
+    raw = tmp_path / "data" / "raw"
+    raw.mkdir(parents=True)
+    (raw / "owid_breast_2099-01-01.csv").write_bytes(b"old")
+    monkeypatch.chdir(tmp_path)
+    _fake_downloads(monkeypatch)
+    monkeypatch.setattr("gbci.pipeline._today", lambda: "2099-01-01")
+    with pytest.raises(SystemExit) as e:
+        main(["data", "--dataset", "who", "--refresh", "--out", str(tmp_path / "out")])
+    assert e.value.code != 0
+    assert "exists" in capsys.readouterr().err
+    assert (raw / "owid_breast_2099-01-01.csv").read_bytes() == b"old"
+    assert not (raw / "wb_countries_2099-01-01.json").exists()

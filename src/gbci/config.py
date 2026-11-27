@@ -39,6 +39,14 @@ SEED = 42
 DATA_RAW = Path("data/raw")
 OUTPUTS = Path("outputs")
 
+# Pinned raw snapshots under DATA_RAW. Loaders read exactly these files; `--refresh`
+# writes new dated files next to them, which are used only after this mapping is edited.
+SNAPSHOTS = {
+    "owid": "owid_breast_2026-11-27.csv",
+    "wb": "wb_countries_2026-11-27.json",
+    "eurostat": "eurostat_breast_2026-11-27.json",
+}
+
 
 @dataclass(frozen=True)
 class DatasetProfile:

@@ -91,6 +91,8 @@ def test_crossdataset_stage_without_gbd(tmp_path, capsys):
     assert not (c / "T7_who_vs_gbd.json").exists() and not (c / "F7_who_vs_gbd_p.png").exists()
     assert "GBD outputs are missing" in capsys.readouterr().out
     assert pd.read_csv(c / "T6b_rank_agreement.csv").spearman_rho.iloc[0] == pytest.approx(1.0)
+    man = json.loads((c / "manifest.json").read_text())
+    assert "crossdataset" in man["stages"] and set(man["snapshots"]) == {"owid", "wb", "eurostat"}
 
 
 def test_crossdataset_stage_with_gbd(tmp_path):

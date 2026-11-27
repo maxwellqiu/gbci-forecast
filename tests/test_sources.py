@@ -123,3 +123,46 @@ def test_load_long_who_snapshot_regression():
     keys = set(zip(long_df.unique_id, long_df.ds))
     assert set(zip(imp.unique_id, imp.ds)) <= keys
     assert (imp.bridge_end > imp.ds).all()
+
+
+def _copy_pinned(dst):
+    import shutil
+
+    from gbci.config import SNAPSHOTS
+    dst.mkdir(parents=True, exist_ok=True)
+    for name in SNAPSHOTS.values():
+        shutil.copy(REAL_RAW / name, dst / name)
+    return dst
+
+
+def test_load_long_reads_pinned_snapshot_not_latest(tmp_path):
+    raw = _copy_pinned(tmp_path / "raw")
+    (raw / "owid_breast_2099-01-01.csv").write_text("not,a,snapshot\n")
+    (raw / "wb_countries_2099-01-01.json").write_text("[]")
+    long_df, excl, _ = load_long("who", raw_dir=raw)
+    assert long_df.unique_id.nunique() == 62 and len(excl) == 55
+    (raw / "eurostat_breast_2099-01-01.json").write_text("{}")
+    assert load_long("eurostat", raw_dir=raw)[0].unique_id.nunique() > 0
+
+
+def test_load_long_missing_pinned_snapshot(tmp_path):
+    with pytest.raises(FileNotFoundError, match="owid_breast_2026-11-27.csv"):
+        load_long("who", raw_dir=tmp_path)
+
+
+def test_fetch_refuses_to_overwrite(tmp_path, monkeypatch):
+    import gbci.data as D
+    from gbci.sources import fetch_eurostat
+    monkeypatch.setattr(D, "_download", lambda url: b"new")
+    monkeypatch.setattr("gbci.sources._download", lambda url: b"new")
+    p = D.fetch_owid_snapshot(tmp_path, "2030-01-01")
+    assert p.read_bytes() == b"new"
+    p.write_bytes(b"old")
+    with pytest.raises(FileExistsError):
+        D.fetch_owid_snapshot(tmp_path, "2030-01-01")
+    assert p.read_bytes() == b"old"
+    e = tmp_path / "eu.json"
+    e.write_bytes(b"old")
+    with pytest.raises(FileExistsError):
+        fetch_eurostat(e)
+    assert e.read_bytes() == b"old"
