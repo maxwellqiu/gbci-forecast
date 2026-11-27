@@ -166,3 +166,13 @@ def test_fetch_refuses_to_overwrite(tmp_path, monkeypatch):
     with pytest.raises(FileExistsError):
         fetch_eurostat(e)
     assert e.read_bytes() == b"old"
+
+
+def test_load_long_who_nofill():
+    long_df, excl, imp = load_long("who", raw_dir=REAL_RAW, max_gap_fill=0)
+    assert imp.empty
+    full = load_long("who", raw_dir=REAL_RAW)[0]
+    assert long_df.unique_id.nunique() == 49 and len(excl) == 68
+    # Belize's filled run contains a zero rate (excluded); without filling its last run is clean
+    assert set(long_df.unique_id) - set(full.unique_id) == {"BLZ"}
+    assert len(set(full.unique_id) - set(long_df.unique_id)) == 14

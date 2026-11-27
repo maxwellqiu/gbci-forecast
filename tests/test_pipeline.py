@@ -25,8 +25,11 @@ def test_pipeline_smoke(tmp_path, synthetic_long):
     d = _run(tmp_path, "who", synthetic_long)
     assert (d / "backtest_h10.csv").exists()
     for t in TABLES + ["T3_assessment_main.csv", "T3_assessment_second_best.csv",
-                       "T3_assessment_covid.csv"]:
+                       "T3_assessment_pre2020.csv", "T3_assessment_covid_interp.csv",
+                       "T3b_sensitivity_agreement.csv"]:
         assert (d / "tables" / t).exists(), t
+    assert not (d / "tables" / "T3_assessment_covid.csv").exists()
+    assert not (d / "tables" / "T3_assessment_nofill.csv").exists()  # no clean_long_nofill.csv
     for f in FIGURES:
         assert (d / "figures" / f).exists(), f
     sel = json.loads((d / "selection.json").read_text())
@@ -98,7 +101,8 @@ def test_data_stage_writes_outputs(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(REPO)  # the committed snapshots live under data/raw/
     main(["data", "--dataset", "who", "--out", str(tmp_path)])
     d = tmp_path / "who"
-    for f in ("clean_long.csv", "exclusions.csv", "groups.csv", "imputations.csv"):
+    for f in ("clean_long.csv", "clean_long_nofill.csv", "exclusions.csv", "groups.csv",
+              "imputations.csv"):
         assert (d / f).exists(), f
     long_df = pd.read_csv(d / "clean_long.csv")
     imp = pd.read_csv(d / "imputations.csv")
@@ -170,3 +174,18 @@ def test_refresh_refuses_to_overwrite(tmp_path, monkeypatch, capsys):
     assert "exists" in capsys.readouterr().err
     assert (raw / "owid_breast_2099-01-01.csv").read_bytes() == b"old"
     assert not (raw / "wb_countries_2099-01-01.json").exists()
+
+
+def test_project_nofill_assessment(tmp_path, synthetic_long):
+    d = tmp_path / "who"
+    d.mkdir()
+    synthetic_long.to_csv(d / "clean_long.csv", index=False)
+    synthetic_long[synthetic_long.unique_id != "CCC"].to_csv(d / "clean_long_nofill.csv", index=False)
+    for stage in STAGES:
+        main([stage, "--dataset", "who", "--out", str(tmp_path), "--models", "naive,drift"])
+    sel = json.loads((d / "selection.json").read_text())
+    nf = pd.read_csv(d / "tables" / "T3_assessment_nofill.csv")
+    assert set(nf.unique_id) == {"AAA", "BBB", "DDD"} and set(nf.model) == {sel["best"]}
+    agree = pd.read_csv(d / "tables" / "T3b_sensitivity_agreement.csv")
+    assert set(agree.analysis) == {"second_best", "pre2020", "covid_interp", "nofill"}
+    assert set(agree.year) == {2030, 2040}

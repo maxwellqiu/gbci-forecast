@@ -14,6 +14,7 @@ from matplotlib.lines import Line2D  # noqa: E402
 from gbci.config import (  # noqa: E402
     ANNUAL_REDUCTION, BASELINE_YEAR, CANDIDATES, CHECKPOINTS, DatasetProfile,
 )
+from gbci.crossval import assessment_agreement  # noqa: E402
 
 DPI = 300
 SAMPLE = ("USA", "GBR", "JPN", "KOR", "BRA", "MEX", "DEU", "FRA", "ITA", "ESP", "POL", "AUS")
@@ -197,27 +198,54 @@ def fig_fan_charts(out: Path, long_df: pd.DataFrame, proj: pd.DataFrame, main: p
     return _save(fig, out / "figures" / "F5_fan_charts.png")
 
 
-def fig_sensitivity(out: Path, main: pd.DataFrame, others: dict[str, pd.DataFrame], year: int):
+SENSITIVITY_LABELS = {
+    "pre2020": "Fit on pre-2020 data only",
+    "covid_interp": "2020-21 interpolated (2019-2022)",
+    "nofill": "No gap filling",
+}
+
+
+def sensitivity_panels(t3: dict, second: str) -> list[tuple[str, pd.DataFrame]]:
+    """(label, table) for every sensitivity analysis whose T3 table exists, in fixed order."""
+    labels = {"second_best": f"Second-best model ({second})", **SENSITIVITY_LABELS}
+    return [(labels[k], t3[k]) for k in ("second_best", "pre2020", "covid_interp", "nofill")
+            if t3.get(k) is not None]
+
+
+def panel_title(label: str, agree: dict) -> str:
+    k = agree["kappa"]
+    kappa = "kappa n/a" if k is None or not np.isfinite(k) else f"kappa = {k:.2f}"
+    frac = agree["frac_same_class"]
+    same = "n/a" if frac is None or not np.isfinite(frac) else f"{frac:.0%}"
+    return f"{label}\n{agree['n_countries']} countries, same call {same}, {kappa}"
+
+
+def fig_sensitivity(out: Path, main: pd.DataFrame, others: list[tuple[str, pd.DataFrame]],
+                    year: int):
     """F6: p_on_track at ``year``, main assessment against each sensitivity analysis."""
-    fig, axes = plt.subplots(1, len(others), figsize=(3.3 * len(others), 3.3), squeeze=False)
+    ncol = min(len(others), 2)
+    fig, axes = _grid(len(others), ncol, w=3.4, h=3.5)
     m = main[main.year == year].set_index("unique_id").p_on_track
-    for ax, (label, df) in zip(axes.flat, others.items()):
+    for ax, (label, df) in zip(axes, others):
         o = df[df.year == year].set_index("unique_id").p_on_track
         j = pd.concat([m.rename("main"), o.rename("alt")], axis=1, join="inner").dropna()
         ax.plot([0, 1], [0, 1], color=INK2, lw=0.8, ls=":")
+        ax.axhline(0.5, color=GRID, lw=0.8)
+        ax.axvline(0.5, color=GRID, lw=0.8)
         ax.scatter(j.main, j.alt, s=18, color=BLUE, edgecolors="white", linewidths=0.6, zorder=3)
         far = j[(j.main - j.alt).abs() > 0.3].sort_values("alt")
         for k, (c, r) in enumerate(far.iterrows()):  # alternate sides so close neighbours don't overlap
             ax.annotate(c, (r.main, r.alt), xytext=(4 if k % 2 == 0 else -4, 2),
                         ha="left" if k % 2 == 0 else "right", textcoords="offset points",
                         fontsize=6, color=INK2)
-        agree = ((j.main >= 0.5) == (j.alt >= 0.5)).mean() if len(j) else float("nan")
-        ax.set_title(f"{label}\n{len(j)} countries, same on/off-track call: {agree:.0%}", loc="left")
+        ax.set_title(panel_title(label, assessment_agreement(main, df, year=year)), loc="left")
         ax.set_xlim(-0.03, 1.03)
         ax.set_ylim(-0.03, 1.03)
         ax.set_aspect("equal")
         ax.set_xlabel(f"Main: p(on track, {year})")
         ax.set_ylabel(f"Alternative: p(on track, {year})")
+    fig.suptitle(f"Sensitivity of the {year} on-track probability (call: p >= 0.5)",
+                 x=0.01, ha="left")
     fig.tight_layout()
     return _save(fig, out / "figures" / "F6_sensitivity.png")
 
@@ -230,7 +258,8 @@ def make_report(out: Path, profile: DatasetProfile) -> tuple[list[Path], list[st
     long_df = _read(out / "clean_long.csv", **read)
     scores = _read(tables / "scores_by_h.csv")
     proj = _read(out / "projection_main.csv", **read)
-    t3 = {k: _read(tables / f"T3_assessment_{k}.csv", **read) for k in ("main", "second_best", "covid")}
+    t3 = {k: _read(tables / f"T3_assessment_{k}.csv", **read)
+          for k in ("main", "second_best", "pre2020", "covid_interp", "nofill")}
     groups = _read(out / "groups.csv")
     if groups is None:
         groups = pd.DataFrame(columns=["code", "region", "income"])
@@ -251,9 +280,9 @@ def make_report(out: Path, profile: DatasetProfile) -> tuple[list[Path], list[st
     attempt("F3", [scores], lambda: fig_coverage(out, scores, best))
     attempt("F4", [t3["main"]], lambda: fig_prob_by_group(out, t3["main"], groups, year))
     attempt("F5", [long_df, proj, t3["main"]], lambda: fig_fan_charts(out, long_df, proj, t3["main"]))
-    attempt("F6", [t3["main"], t3["covid"], t3["second_best"]], lambda: fig_sensitivity(
-        out, t3["main"], {"Pre-COVID data only (<= 2019)": t3["covid"],
-                          f"Second-best model ({sel.get('second', '?')})": t3["second_best"]}, year))
+    panels = sensitivity_panels(t3, sel.get("second", "?"))
+    attempt("F6", [t3["main"], panels or None],
+            lambda: fig_sensitivity(out, t3["main"], panels, year))
     return written, skipped
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from gbci.config import DATA_RAW, PROFILES, SNAPSHOTS
+from gbci.config import DATA_RAW, MAX_GAP_FILL, PROFILES, SNAPSHOTS
 from gbci.data import _download, clean, imputations, read_owid, to_long, write_new
 
 log = logging.getLogger(__name__)
@@ -133,9 +133,11 @@ def read_eurostat(path: Path, wb_groups_json: Path | None = None) -> pd.DataFram
     return pd.DataFrame(rows, columns=["entity", "code", "year", "rate"])
 
 
-def load_long(dataset: str, raw_dir: Path = DATA_RAW
+def load_long(dataset: str, raw_dir: Path = DATA_RAW, max_gap_fill: int = MAX_GAP_FILL
               ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """(long frame ``unique_id, ds, y``, exclusions, imputations ``unique_id, ds, bridge_end``)."""
+    """(long frame ``unique_id, ds, y``, exclusions, imputations ``unique_id, ds, bridge_end``).
+
+    ``max_gap_fill=0`` reloads the dataset without gap filling (the nofill sensitivity)."""
     raw_dir = Path(raw_dir)
     profile = PROFILES[dataset]
     if dataset == "who":
@@ -160,5 +162,5 @@ def load_long(dataset: str, raw_dir: Path = DATA_RAW
         )
     else:
         raise ValueError(f"unknown dataset {dataset!r}")
-    kept, excl = clean(df, profile.min_years, profile.min_last_year)
+    kept, excl = clean(df, profile.min_years, profile.min_last_year, max_gap_fill)
     return to_long(kept), excl, imputations(kept)

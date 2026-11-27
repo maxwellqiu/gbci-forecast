@@ -72,7 +72,7 @@ def test_project_single_call_and_filter(synthetic_long, make_stub):
     assert out[out.unique_id == "BBB"].ds.min() == 2019
 
 
-def test_covid_projection_has_no_post_2019_data(synthetic_long, make_stub, tmp_path, monkeypatch):
+def test_pre2020_projection_has_no_post_2019_data(synthetic_long, make_stub, tmp_path, monkeypatch):
     seen = []
 
     def spy(train, h):
@@ -83,12 +83,83 @@ def test_covid_projection_has_no_post_2019_data(synthetic_long, make_stub, tmp_p
     sel = tmp_path / "sel.json"
     write_selection(sel, "drift", "naive", pd.DataFrame([{"model": "drift"}]))
     res = P.run_assessments(synthetic_long, sel)
-    assert set(res) == {"main", "second_best", "covid"}
-    assert seen[-1] <= 2019 and seen[-2] <= 2019
+    assert set(res) == {"main", "second_best", "pre2020", "covid_interp"}
+    # call order: main (baseline, projection), second_best (2), pre2020 (2), covid_interp (2)
+    assert seen[4] <= 2019 and seen[5] <= 2019
     assert max(seen[:2]) >= 2023
     assert res["main"].model.unique().tolist() == ["drift"]
     assert res["second_best"].model.unique().tolist() == ["naive"]
-    assert (res["covid"].baseline_rate.to_numpy() == res["main"].baseline_rate.to_numpy()).all()
+    assert res["covid_interp"].model.unique().tolist() == ["drift"]
+    assert (res["pre2020"].baseline_rate.to_numpy() == res["main"].baseline_rate.to_numpy()).all()
     base_full = P.baseline_2020(synthetic_long, make_stub())
     base_cov = P.baseline_2020(synthetic_long[synthetic_long.ds <= 2019], make_stub())
     assert np.allclose(base_full.sort_index(), base_cov.sort_index())
+
+
+def test_covid_interp_replaces_2020_2021():
+    def mk(uid, start, end):
+        ds = np.arange(start, end + 1)
+        return pd.DataFrame({"unique_id": uid, "ds": ds, "y": 3.0 - 0.01 * (ds - start) + (ds == 2020) * 0.5})
+
+    df = pd.concat([mk("AAA", 1980, 2023), mk("BBB", 1980, 2018), mk("EEE", 1980, 2021),
+                    mk("FFF", 1980, 2022)], ignore_index=True)
+    out = P.covid_interp(df)
+    assert list(out.columns) == ["unique_id", "ds", "y"]
+    y = df.set_index(["unique_id", "ds"]).y
+    o = out.set_index(["unique_id", "ds"]).y
+    for uid in ("AAA", "FFF"):
+        y19, y22 = y[(uid, 2019)], y[(uid, 2022)]
+        assert o[(uid, 2020)] == pytest.approx(y19 + (y22 - y19) / 3)
+        assert o[(uid, 2021)] == pytest.approx(y19 + 2 * (y22 - y19) / 3)
+        other = [d for d in df[df.unique_id == uid].ds if d not in (2020, 2021)]
+        assert np.allclose(o.loc[uid].loc[other], y.loc[uid].loc[other])
+    assert out[out.unique_id == "AAA"].ds.max() == 2023
+    assert out[out.unique_id == "EEE"].ds.max() == 2019  # no 2022: pre-2020 data only
+    pd.testing.assert_frame_equal(out[out.unique_id == "BBB"].reset_index(drop=True),
+                                  df[df.unique_id == "BBB"].reset_index(drop=True))
+
+
+def test_covid_interp_imputed_2022_is_not_observed():
+    ds = np.arange(1980, 2024)
+    df = pd.DataFrame({"unique_id": "GGG", "ds": ds, "y": 3.0 - 0.01 * (ds - 1980)})
+    imp = pd.DataFrame({"unique_id": ["GGG"], "ds": [2022], "bridge_end": [2023]})
+    out = P.covid_interp(df, imputations=imp)
+    assert out.ds.max() == 2019
+
+
+def test_run_assessments_nofill(synthetic_long, make_stub, tmp_path, monkeypatch):
+    seen = []
+
+    def spy(train, h):
+        seen.append(set(train.unique_id))
+        return make_stub()(train, h)
+
+    monkeypatch.setattr(P, "get_forecaster", lambda name, profile=None: spy)
+    sel = tmp_path / "sel.json"
+    write_selection(sel, "drift", "naive", pd.DataFrame([{"model": "drift"}]))
+    nofill = synthetic_long[synthetic_long.unique_id != "CCC"]
+    res = P.run_assessments(synthetic_long, sel, nofill_df=nofill)
+    assert set(res) == {"main", "second_best", "pre2020", "covid_interp", "nofill"}
+    assert res["nofill"].model.unique().tolist() == ["drift"]  # same best model, no re-selection
+    assert set(res["nofill"].unique_id) == {"AAA", "BBB", "DDD"}
+    assert seen[-1] == {"AAA", "BBB", "DDD"}
+
+
+def _t3(p30, p40):
+    rows = [dict(unique_id=u, year=y, p_on_track=p) for y, ps in ((2030, p30), (2040, p40))
+            for u, p in zip("ABCD", ps)]
+    return pd.DataFrame(rows)
+
+
+def test_sensitivity_agreement():
+    main = _t3([0.9, 0.8, 0.1, 0.1], [0.9, 0.1, 0.1, 0.1])
+    res = {"main": main, "same": main.copy(), "allflip": _t3([0.1] * 4, [0.1] * 4)}
+    t = P.sensitivity_agreement(res).set_index(["analysis", "year"])
+    assert list(t.reset_index().analysis.unique()) == ["same", "allflip"]
+    r = t.loc[("same", 2030)]
+    assert r.kappa == 1.0 and r.frac_same_class == 1.0 and r.on_track_main == 2
+    assert r.n_countries == 4 and r.on_track_alt == 2 and r.on_track_main_kept == 2
+    f = t.loc[("allflip", 2030)]
+    assert f.kappa == 0.0 and f.frac_same_class == 0.5 and f.on_track_alt == 0
+    assert f.on_track_main_kept == 0 and f.calls_changed == "A;B"
+    assert t.loc[("allflip", 2040)].calls_changed == "A"

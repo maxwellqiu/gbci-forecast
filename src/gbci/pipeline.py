@@ -26,7 +26,7 @@ from gbci.data import attach_groups, fetch_owid_snapshot, fetch_wb_groups, read_
 from gbci.evaluate import country_dm, mase_scales, read_selection, score, select_model, write_selection
 from gbci.models.ensemble import add_ensemble
 from gbci.models.registry import get_forecaster
-from gbci.project import project, run_assessments
+from gbci.project import project, run_assessments, sensitivity_agreement
 from gbci.manifest import update_manifest
 from gbci.sources import fetch_eurostat, load_long, snapshot_path
 
@@ -74,8 +74,8 @@ def report_horizons(horizon: int) -> list[int]:
     return sorted({1, math.ceil(horizon / 2), horizon})
 
 
-def _read_long(run: Run) -> pd.DataFrame:
-    path = run.out / "clean_long.csv"
+def _read_long(run: Run, name: str = "clean_long.csv") -> pd.DataFrame:
+    path = run.out / name
     if not path.exists():
         raise PipelineError(f"{path} not found; run the data stage first")
     return pd.read_csv(path, dtype={"unique_id": str})
@@ -136,10 +136,14 @@ def stage_data(run: Run) -> None:
     _write(long_df, run.out / "clean_long.csv")
     _write(excl, run.out / "exclusions.csv")
     _write(imp, run.out / "imputations.csv")
+    nofill, nofill_excl, _ = load_long(run.dataset, max_gap_fill=0)
+    _write(nofill, run.out / "clean_long_nofill.csv")
     _write(attach_groups(codes, groups), run.out / "groups.csv")
     print(f"[data] {run.dataset}: {len(codes)} countries, {long_df.ds.min()}-{long_df.ds.max()}, "
           f"{len(excl)} excluded; {len(imp)} imputed country-years in "
           f"{imp.unique_id.nunique()} countries -> {run.out}")
+    print(f"  without gap filling (nofill sensitivity): {nofill.unique_id.nunique()} countries, "
+          f"{len(nofill_excl)} excluded")
 
 
 # ---------------------------------------------------------------- backtest
@@ -268,9 +272,16 @@ def stage_project(run: Run) -> None:
     if not sel.exists():
         raise PipelineError(f"{sel} not found; run the evaluate stage first")
     long_df = _read_long(run)
-    res = run_assessments(long_df, sel, run.profile)
+    nofill_path = run.out / "clean_long_nofill.csv"
+    nofill = _read_long(run, nofill_path.name) if nofill_path.exists() else None
+    if nofill is None:
+        print(f"  nofill: skipped ({nofill_path} not found; run the data stage)")
+    res = run_assessments(long_df, sel, run.profile, nofill_df=nofill,
+                          imputations=_read_imputations(run))
     for name, df in res.items():
         _write(df, run.tables / f"T3_assessment_{name}.csv")
+    agree = sensitivity_agreement(res)
+    _write(agree, run.tables / "T3b_sensitivity_agreement.csv")
     best, _ = read_selection(sel)
     path = project(long_df, get_forecaster(best, run.profile), END_YEAR)
     _write(path, run.out / "projection_main.csv")
@@ -279,6 +290,9 @@ def stage_project(run: Run) -> None:
     n = main_.unique_id.nunique()
     print(f"[project] {run.dataset}: {best}, {n} countries; p_on_track >= 0.5: "
           + ", ".join(f"{k} in {y}" for y, k in on.items()) + f" -> {run.out}")
+    for r in agree.itertuples():
+        print(f"  {r.analysis} {r.year}: {r.on_track_alt} on track (main {r.on_track_main}), "
+              f"same call {r.frac_same_class:.0%}, kappa {r.kappa:.2f}, n={r.n_countries}")
 
 
 # ---------------------------------------------------------------- report

@@ -113,3 +113,13 @@ def test_imputations_empty_without_gaps():
     kept, _ = clean(_frame("CAN", range(1980, 2021)))
     imp = imputations(kept)
     assert imp.empty and list(imp.columns) == ["unique_id", "ds", "bridge_end"]
+
+
+def test_max_gap_fill_zero_disables_filling():
+    df = _frame("AUS", list(range(1960, 1991)) + list(range(1993, 2021)))
+    kept, excl = clean(df, max_gap_fill=0)
+    assert kept.empty and excl["reason"].tolist() == ["too_short"]  # 1993-2020 is 28 years
+    df = _frame("NZL", list(range(1950, 1961)) + list(range(1963, 2021)))
+    kept, _ = clean(df, max_gap_fill=0)
+    assert kept["year"].min() == 1963 and not kept["imputed"].any()
+    assert clean(df)[0]["year"].min() == 1950  # default fills the 2-year gap
