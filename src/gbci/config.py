@@ -55,6 +55,7 @@ class DatasetProfile:
     conformal_min_fit: int
     project: bool
     exclude_models: tuple[str, ...]
+    lgbm_lags: tuple[int, ...] = (1, 2, 3, 4, 5)
 
 
 PROFILES = {
@@ -69,6 +70,7 @@ PROFILES = {
     "eurostat": DatasetProfile(
         "eurostat", 12, 2020, (2018, 2019, 2020), 3, 8,
         None, None, None, 3, 5, False, ("hybrid", "mlp"),
+        lgbm_lags=(1, 2),  # 8-year series at origin 2018 leave 5 points after the conformal hold-out
     ),
 }
 

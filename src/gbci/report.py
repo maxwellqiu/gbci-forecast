@@ -73,6 +73,7 @@ def _selection(out: Path) -> dict:
 
 def _model_line(ax, m, x, y, best):
     ax.plot(x, y, color=MODEL_COLORS.get(m, UNCLASSIFIED), lw=2.4 if m == best else 1.2,
+            zorder=3 if m == best else 2,
             ls="--" if m == "mlp" else "-", marker="o", ms=2.5, label=m + (" (selected)" if m == best else ""))
 
 

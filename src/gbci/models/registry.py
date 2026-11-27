@@ -18,7 +18,7 @@ def _plain(f):
 
 def _lgbm(use_id):
     return lambda p: partial(forecast_lgbm, use_id=use_id, h_cal=p.conformal_h_cal,
-                             min_fit=p.conformal_min_fit)
+                             min_fit=p.conformal_min_fit, lags=p.lgbm_lags)
 
 
 def _mlp(p):

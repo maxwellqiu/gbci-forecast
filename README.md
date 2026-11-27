@@ -45,10 +45,10 @@ Age = Age-standardized; Sex = Female; Year = 1990–2023. Download the CSV, rena
 `gbd2023_breast_female_asr.csv` and place it in `data/raw/`. Without it,
 `make data DATASET=gbd` stops with this message.
 
-## Result summary (WHO data)
+## Result summary
 
-In the backtest (62 countries, origins 2004–2012, 280 country-origin pairs per model and
-horizon), mean MASE at h = 10 years was 2.76 for ETS, 2.82 for the equal-weight ensemble
+**WHO data.** In the backtest (62 countries, origins 2004–2012, 280 country-origin
+pairs per model and horizon), mean MASE at h = 10 years was 2.76 for ETS, 2.82 for the equal-weight ensemble
 (drift, ETS, ARIMA, LightGBM with country ID) and 2.90 for ARIMA, against 4.15 for
 random walk with drift and 7.98 for the per-country linear trend. Under the
 pre-registered rule the ensemble was selected: it is within 5% of ETS's MASE and its 95%
@@ -60,14 +60,19 @@ ensemble's 95% coverage at h = 15 was 94.5% (MASE 5.34). Projecting with the ens
 Switzerland, Georgia, Israel, Kazakhstan) and 2 for 2040 (Switzerland, Kazakhstan); the
 median 2040 probability is 0.11. With ARIMA instead of the ensemble, 6 countries reach
 0.5 in 2040; fitting only on data up to 2019, none do. The 2040 on/off-track call (at
-0.5) is unchanged for 94% and 97% of countries in these two sensitivity analyses. The SARIMA+LSTM hybrid, reported
-separately because it has no prediction intervals, had a lower h = 10 MASE (2.70) than
-the ensemble on the same country-origin pairs (`T4_hybrid.csv`).
+0.5) is unchanged for 94% and 97% of countries in these two sensitivity analyses. The
+SARIMA+LSTM hybrid, reported separately because it has no prediction intervals and so
+cannot be a candidate, had a lower h = 10 MASE (2.70) than the ensemble on the same
+country-origin pairs (`T4_hybrid.csv`).
 
-The Eurostat validation run currently fails in the LightGBM backtest: at the first
-origin each series has 8 years, and after the conformal hold-out of 3 years the 5 that
-remain are too few for LightGBM's lag features. This is pending a fix. GBD results need
-the manual download above.
+**Eurostat data.** On 33 countries (2011–2023, origins 2018–2020, h = 1–3, no hybrid
+or MLP), LightGBM was best at h = 3 (MASE 1.48, 95% coverage 0.98), ahead of the
+ensemble (1.56), the statistical baselines and the linear trend (1.86–1.95). Its two
+variants gave identical forecasts there: with 165–231 training rows in total, LightGBM
+never split on the country-ID feature, so `lgbm_id` and `lgbm_noid` are effectively one
+model and fill both the best and second-best slots. The short Eurostat series use
+LightGBM lags 1–2 instead of 1–5 (a per-dataset setting in `config.py`). GBD results
+need the manual download above.
 
 ## Reproduce
 
@@ -114,9 +119,11 @@ The rule was written into `src/gbci/evaluate.py` and `src/gbci/config.py` before
 
 The `hybrid` model is never a candidate. Each country's on-track probability is the
 selected model's predictive probability that the 2030 or 2040 rate is below
-`baseline x 0.975^(year - 2020)`, treating the forecast as Gaussian on the log scale. The
-2020 baseline is the model's own 2020 value from data up to 2019, not the noisy single
-observed year.
+`baseline x 0.975^(year - 2020)`, treating the forecast as Gaussian on the log scale.
+The 2020 baseline is the selected model's point forecast for 2020, fitted only on each
+country's data up to and including 2019, for every country (whether or not 2020 is
+observed). It is not the single observed 2020 value, which is noisier and may be
+affected by COVID-19.
 
 ## Repository map
 
@@ -141,5 +148,8 @@ observed year.
 
 The 2020 baseline is treated as fixed, so its uncertainty is not propagated. On-track
 probabilities use a Gaussian approximation on the log scale built from each model's
-interval width. Inclusion requires 30 years of vital-registration data, so the WHO
+interval width. The LightGBM and MLP intervals use per-horizon split-conformal
+quantiles pooled across countries; with few calibration windows these quantiles need not
+increase monotonically with the horizon, which is why some fan-chart bands are jagged.
+Inclusion requires 30 years of vital-registration data, so the WHO
 results cover mostly high- and upper-middle-income countries.

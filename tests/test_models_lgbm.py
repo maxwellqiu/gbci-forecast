@@ -40,3 +40,23 @@ def test_conformal_too_few_series(synthetic_long):
     df = df[df.unique_id.isin(["AAA", "BBB", "CCC"])]  # CCC has only 23 points: 2 qualify
     with pytest.raises(ValueError):
         global_conformal(df, 10, lambda t, h: _lgbm_point(t, h, False))
+
+
+def test_profile_lgbm_lags():
+    from gbci.config import PROFILES
+    assert PROFILES["who"].lgbm_lags == (1, 2, 3, 4, 5)
+    assert PROFILES["gbd"].lgbm_lags == (1, 2, 3, 4, 5)
+    assert PROFILES["eurostat"].lgbm_lags == (1, 2)
+
+
+def test_lgbm_eurostat_profile_short_series():
+    from gbci.config import PROFILES
+    from gbci.models.registry import get_forecaster
+    rng = np.random.default_rng(0)
+    parts = [pd.DataFrame({"unique_id": u, "ds": np.arange(2011, 2019),
+                           "y": 3 - 0.01 * np.arange(8) + rng.normal(0, 0.02, 8)})
+             for u in ("AAA", "BBB", "CCC", "DDD")]
+    train = pd.concat(parts, ignore_index=True)
+    out = get_forecaster("lgbm_id", PROFILES["eurostat"])(train, 3)
+    assert len(out) == 12 and set(out.ds) == {2019, 2020, 2021}
+    assert out[["y_hat", "lo95", "hi95"]].notna().all().all()
