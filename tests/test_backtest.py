@@ -66,3 +66,47 @@ def test_empty_fold_skipped(synthetic_long):
     out = run_backtest(synthetic_long, {"last_value": last_value}, origins=(1970, 2004))
     assert set(out.origin) == {2004}
     assert make_folds(synthetic_long, origins=(1970,)) == []
+
+
+def test_empty_forecast_raises(synthetic_long):
+    def fc(train, h):
+        return last_value(train, h).iloc[0:0]
+
+    with pytest.raises(ValueError, match=r"empty.*2004|2004.*empty"):
+        run_backtest(synthetic_long, {"bad": fc})
+
+
+def test_out_of_window_only_raises(synthetic_long):
+    def fc(train, h):
+        return last_value(train, h).assign(ds=lambda d: d.ds + 100)
+
+    with pytest.raises(ValueError, match="bad"):
+        run_backtest(synthetic_long, {"bad": fc})
+
+
+def test_nan_model_raises(synthetic_long):
+    def fc(train, h):
+        return last_value(train, h).assign(model=np.nan)
+
+    with pytest.raises(ValueError, match="bad"):
+        run_backtest(synthetic_long, {"bad": fc})
+
+
+def test_duplicate_rows_raise(synthetic_long):
+    def fc(train, h):
+        d = last_value(train, h)
+        return pd.concat([d, d.iloc[:1]], ignore_index=True)
+
+    with pytest.raises(ValueError, match=r"bad.*2004.*duplicate"):
+        run_backtest(synthetic_long, {"bad": fc})
+
+
+def test_exact_boundary_participation():
+    def mk(uid, start):
+        ds = np.arange(start, 2015)
+        return pd.DataFrame({"unique_id": uid, "ds": ds, "y": 1.0})
+
+    # origin 2004: 20 training years = 1985..2004; 19 = 1986..2004
+    df = pd.concat([mk("TWN", 1985), mk("NIN", 1986)], ignore_index=True)
+    (fold,) = make_folds(df, origins=(2004,), horizon=10, min_train=20)
+    assert set(fold.train.unique_id) == {"TWN"}

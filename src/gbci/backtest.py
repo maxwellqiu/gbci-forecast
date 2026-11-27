@@ -44,8 +44,20 @@ def run_backtest(long_df: pd.DataFrame, forecasters: dict[str, Forecaster], orig
         expected = fold.test[["unique_id", "ds"]]
         actual = fold.test[["unique_id", "ds", "y"]]
         for name, fc in forecasters.items():
-            out = fc(fold.train, horizon)
+            out = fc(fold.train.copy(), horizon)
             out = out[(out.ds > fold.origin) & (out.ds <= fold.origin + horizon)]
+            if out.empty or out["model"].isna().any():
+                raise ValueError(
+                    f"forecaster {name!r} returned empty or model-less usable rows "
+                    f"(empty forecast) at origin {fold.origin}"
+                )
+            key = ["unique_id", "ds", "model"]
+            dup = out[out.duplicated(key, keep=False)]
+            if len(dup):
+                raise ValueError(
+                    f"forecaster {name!r} at origin {fold.origin}: duplicate rows, "
+                    f"e.g. {tuple(dup.iloc[0][key])}"
+                )
             for model, m in out.groupby("model"):
                 missing = expected.merge(m[["unique_id", "ds"]], how="left", indicator=True)
                 if (missing._merge != "both").any():
