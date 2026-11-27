@@ -100,11 +100,12 @@ def select_model(scores: pd.DataFrame, candidates=CANDIDATES, h: int = SELECTION
     return best, second
 
 
-def write_selection(path: Path, best: str, second: str, scores_h10: pd.DataFrame) -> None:
+def write_selection(path: Path, best: str, second: str, scores_h10: pd.DataFrame,
+                    h: int = SELECTION_H) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     recs = json.loads(scores_h10.to_json(orient="records"))
-    path.write_text(json.dumps({"best": best, "second": second, "h": SELECTION_H,
+    path.write_text(json.dumps({"best": best, "second": second, "h": int(h),
                                 "scores": recs}, indent=2))
 
 

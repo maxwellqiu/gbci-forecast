@@ -119,3 +119,12 @@ def test_selection_roundtrip(tmp_path):
     p = tmp_path / "sub" / "sel.json"
     write_selection(p, "B", "A", _scores([("A", 1.0, 0.8), ("B", 1.04, 0.94)]))
     assert read_selection(p) == ("B", "A")
+
+
+def test_selection_writes_given_h(tmp_path):
+    import json
+    p = tmp_path / "sel.json"
+    write_selection(p, "B", "A", _scores([("A", 1.0, 0.8), ("B", 1.04, 0.94)]), h=3)
+    assert json.loads(p.read_text())["h"] == 3
+    write_selection(p, "B", "A", _scores([("A", 1.0, 0.8), ("B", 1.04, 0.94)]))
+    assert json.loads(p.read_text())["h"] == 10
