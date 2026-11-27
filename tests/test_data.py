@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from gbci.data import attach_groups, clean, to_long
+from gbci.data import attach_groups, clean, imputations, to_long
 
 
 def _frame(code, years, rate=10.0, entity=None):
@@ -95,3 +95,21 @@ def test_nonpositive_outside_run_not_excluded():
     assert excl.empty
     assert set(kept["code"]) == {"EEE"}
     assert kept["year"].min() == 1960
+
+
+def test_imputed_rows_record_bridge_end():
+    df = _frame("AUS", list(range(1960, 1991)) + list(range(1993, 2021)))
+    kept, _ = clean(df)
+    k = kept.set_index("year")
+    assert k.loc[1991, "bridge_end"] == 1993 and k.loc[1992, "bridge_end"] == 1993
+    assert k.loc[~k["imputed"], "bridge_end"].isna().all()
+    imp = imputations(kept)
+    assert list(imp.columns) == ["unique_id", "ds", "bridge_end"]
+    assert imp.values.tolist() == [["AUS", 1991, 1993], ["AUS", 1992, 1993]]
+    assert pd.api.types.is_integer_dtype(imp["ds"]) and pd.api.types.is_integer_dtype(imp["bridge_end"])
+
+
+def test_imputations_empty_without_gaps():
+    kept, _ = clean(_frame("CAN", range(1980, 2021)))
+    imp = imputations(kept)
+    assert imp.empty and list(imp.columns) == ["unique_id", "ds", "bridge_end"]

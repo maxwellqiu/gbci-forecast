@@ -108,3 +108,18 @@ def test_gbd_iso_map_real_wb():
     }
     for name, code in expected.items():
         assert m.get(name) == code, name
+
+
+REAL_RAW = REAL_WB.parent
+
+
+def test_load_long_who_snapshot_regression():
+    long_df, excl, imp = load_long("who", raw_dir=REAL_RAW)
+    assert list(long_df.columns) == ["unique_id", "ds", "y"]
+    assert long_df.unique_id.nunique() == 62
+    assert len(excl) == 55
+    assert list(imp.columns) == ["unique_id", "ds", "bridge_end"]
+    assert len(imp) == 66 and imp.unique_id.nunique() == 22
+    keys = set(zip(long_df.unique_id, long_df.ds))
+    assert set(zip(imp.unique_id, imp.ds)) <= keys
+    assert (imp.bridge_end > imp.ds).all()

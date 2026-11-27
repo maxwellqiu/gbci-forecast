@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from gbci.config import DATA_RAW, PROFILES
-from gbci.data import _download, clean, read_owid, to_long
+from gbci.data import _download, clean, imputations, read_owid, to_long
 
 log = logging.getLogger(__name__)
 
@@ -131,7 +131,9 @@ def read_eurostat(path: Path, wb_groups_json: Path | None = None) -> pd.DataFram
     return pd.DataFrame(rows, columns=["entity", "code", "year", "rate"])
 
 
-def load_long(dataset: str, raw_dir: Path = DATA_RAW) -> tuple[pd.DataFrame, pd.DataFrame]:
+def load_long(dataset: str, raw_dir: Path = DATA_RAW
+              ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """(long frame ``unique_id, ds, y``, exclusions, imputations ``unique_id, ds, bridge_end``)."""
     raw_dir = Path(raw_dir)
     profile = PROFILES[dataset]
     if dataset == "who":
@@ -157,4 +159,4 @@ def load_long(dataset: str, raw_dir: Path = DATA_RAW) -> tuple[pd.DataFrame, pd.
     else:
         raise ValueError(f"unknown dataset {dataset!r}")
     kept, excl = clean(df, profile.min_years, profile.min_last_year)
-    return to_long(kept), excl
+    return to_long(kept), excl, imputations(kept)

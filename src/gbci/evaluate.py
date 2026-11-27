@@ -23,14 +23,15 @@ def mase_scales(long_df: pd.DataFrame, origins) -> pd.DataFrame:
 
 
 def _common_keys(bt: pd.DataFrame, models: list[str]) -> pd.DataFrame:
-    """Keep (unique_id, origin) keys where every model has all h = 1..hmax rows."""
+    """Keep (unique_id, origin) keys where every model has the same set of horizons, once
+    each. Horizons may have gaps (imputed test years are not scored), but a cell missing
+    for only some models drops the whole key, so every model is scored on the same cells."""
     d = bt[bt.model.isin(models)]
     key = ["unique_id", "origin"]
-    hmax = d.groupby(key).h.max()
-    per_model = d.groupby(key + ["model"]).h.agg(["size", "max", "nunique"])
-    good = (per_model["size"] == per_model["nunique"]) & (per_model["max"] == hmax.reindex(
-        per_model.index.droplevel("model")).to_numpy()) & (per_model["size"] == per_model["max"])
-    ok = good.groupby(level=key).agg(lambda x: bool(x.all()) and len(x) == len(models))
+    hsets = d.groupby(key + ["model"]).h.agg(
+        lambda s: tuple(sorted(s)) if s.is_unique else None)
+    ok = hsets.groupby(level=key).agg(
+        lambda x: x.notna().all() and x.nunique() == 1 and len(x) == len(models))
     keys = ok[ok].index
     return d[d.set_index(key).index.isin(keys)]
 

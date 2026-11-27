@@ -47,8 +47,12 @@ def _trim_to_last_run(g: pd.DataFrame) -> pd.DataFrame:
 
 
 def _fill_short_gaps(g: pd.DataFrame, max_gap: int) -> pd.DataFrame:
-    """Linearly interpolate log(rate) across internal gaps of <= max_gap years."""
-    g = g.sort_values("year").assign(imputed=False)
+    """Linearly interpolate log(rate) across internal gaps of <= max_gap years.
+
+    Imputed rows get ``imputed=True`` and ``bridge_end`` = the next observed year used for
+    the interpolation (later information than the imputed year itself).
+    """
+    g = g.sort_values("year").assign(imputed=False, bridge_end=pd.NA)
     rows = []
     for a, b in zip(g.itertuples(), g.iloc[1:].itertuples()):
         gap = b.year - a.year - 1
@@ -58,18 +62,23 @@ def _fill_short_gaps(g: pd.DataFrame, max_gap: int) -> pd.DataFrame:
                 rows.append(
                     {"entity": a.entity, "code": a.code, "year": a.year + i,
                      "rate": float(np.exp(la + (lb - la) * i / (gap + 1))),
-                     "imputed": True}
+                     "imputed": True, "bridge_end": int(b.year)}
                 )
     if rows:
         g = pd.concat([g, pd.DataFrame(rows)], ignore_index=True).sort_values("year")
+    g["bridge_end"] = g["bridge_end"].astype("Int64")
     return g
 
 
-def clean(df, min_years=MIN_YEARS, min_last_year=MIN_LAST_YEAR):
+KEPT_COLS = ["entity", "code", "year", "rate", "imputed", "bridge_end"]
+IMPUTATION_COLS = ["unique_id", "ds", "bridge_end"]
+
+
+def clean(df, min_years=MIN_YEARS, min_last_year=MIN_LAST_YEAR, max_gap_fill=MAX_GAP_FILL):
     df = df[df["code"].astype("string").str.match(CODE_RE).fillna(False).astype(bool)]
     kept, excluded = [], []
     for code, g in df.groupby("code", sort=True):
-        run = _trim_to_last_run(_fill_short_gaps(g, MAX_GAP_FILL))
+        run = _trim_to_last_run(_fill_short_gaps(g, max_gap_fill))
         entity = run["entity"].iloc[0]
         if len(run) < min_years:
             reason = "too_short"
@@ -78,15 +87,27 @@ def clean(df, min_years=MIN_YEARS, min_last_year=MIN_LAST_YEAR):
         elif (run["rate"] <= 0).any():
             reason = "nonpositive_rate"
         else:
-            kept.append(run[["entity", "code", "year", "rate", "imputed"]])
+            kept.append(run[KEPT_COLS])
             continue
         excluded.append({"code": code, "entity": entity, "reason": reason})
     kept_df = (
         pd.concat(kept, ignore_index=True)
         if kept
-        else pd.DataFrame(columns=["entity", "code", "year", "rate", "imputed"])
+        else pd.DataFrame(columns=KEPT_COLS)
     )
+    kept_df["imputed"] = kept_df["imputed"].astype(bool)
+    kept_df["bridge_end"] = kept_df["bridge_end"].astype("Int64")
     return kept_df, pd.DataFrame(excluded, columns=["code", "entity", "reason"])
+
+
+def imputations(kept: pd.DataFrame) -> pd.DataFrame:
+    """Imputed (unique_id, ds) rows of a ``clean`` result and the observed year bridged to."""
+    imp = kept[kept["imputed"]]
+    return pd.DataFrame({
+        "unique_id": imp["code"].astype(str).to_numpy(),
+        "ds": imp["year"].astype(int).to_numpy(),
+        "bridge_end": imp["bridge_end"].astype(int).to_numpy(),
+    }, columns=IMPUTATION_COLS)
 
 
 def to_long(df) -> pd.DataFrame:

@@ -128,3 +128,12 @@ def test_selection_writes_given_h(tmp_path):
     assert json.loads(p.read_text())["h"] == 3
     write_selection(p, "B", "A", _scores([("A", 1.0, 0.8), ("B", 1.04, 0.94)]))
     assert json.loads(p.read_text())["h"] == 10
+
+
+def test_score_keeps_keys_with_common_gap():
+    # an imputed test year removed for every model leaves a gap at h=2; the key is kept
+    bt = _bt(["a", "b"], hmax=3)
+    bt = bt[~((bt.unique_id == "c1") & (bt.h == 2))]
+    s = score(bt, _scales(), ["a", "b"]).set_index(["model", "h"])
+    assert s.loc[("a", 1), "n"] == 2 and s.loc[("a", 3), "n"] == 2
+    assert s.loc[("a", 2), "n"] == 1 and s.loc[("b", 2), "n"] == 1

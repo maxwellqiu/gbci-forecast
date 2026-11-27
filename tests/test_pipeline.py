@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -88,3 +89,22 @@ def test_subset_without_out_warns(tmp_path, monkeypatch, synthetic_long, capsys)
     main(["backtest", "--models", "naive,drift"])
     out = capsys.readouterr().out
     assert "warning" in out.lower() and "overwrit" in out.lower()
+
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def test_data_stage_writes_outputs(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(REPO)  # the committed snapshots live under data/raw/
+    main(["data", "--dataset", "who", "--out", str(tmp_path)])
+    d = tmp_path / "who"
+    for f in ("clean_long.csv", "exclusions.csv", "groups.csv", "imputations.csv"):
+        assert (d / f).exists(), f
+    long_df = pd.read_csv(d / "clean_long.csv")
+    imp = pd.read_csv(d / "imputations.csv")
+    assert long_df.unique_id.nunique() == 62
+    assert list(imp.columns) == ["unique_id", "ds", "bridge_end"] and len(imp) == 66
+    groups = pd.read_csv(d / "groups.csv")
+    assert set(groups.code) == set(long_df.unique_id)
+    out = capsys.readouterr().out
+    assert "66 imputed country-years in 22 countries" in out

@@ -79,6 +79,14 @@ def _read_long(run: Run) -> pd.DataFrame:
     return pd.read_csv(path, dtype={"unique_id": str})
 
 
+def _read_imputations(run: Run) -> pd.DataFrame | None:
+    path = run.out / "imputations.csv"
+    if not path.exists():
+        print(f"  note: {path} not found; assuming no imputed values (run the data stage)")
+        return None
+    return pd.read_csv(path, dtype={"unique_id": str})
+
+
 def _write(df: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False)
@@ -100,26 +108,29 @@ def _refresh(dataset: str) -> None:
 def stage_data(run: Run) -> None:
     if run.refresh:
         _refresh(run.dataset)
-    long_df, excl = load_long(run.dataset)
+    long_df, excl, imp = load_long(run.dataset)
     groups = read_groups(_latest(DATA_RAW, "wb_countries_*.json"))
     codes = pd.DataFrame({"code": sorted(long_df.unique_id.unique())})
     _write(long_df, run.out / "clean_long.csv")
     _write(excl, run.out / "exclusions.csv")
+    _write(imp, run.out / "imputations.csv")
     _write(attach_groups(codes, groups), run.out / "groups.csv")
     print(f"[data] {run.dataset}: {len(codes)} countries, {long_df.ds.min()}-{long_df.ds.max()}, "
-          f"{len(excl)} excluded -> {run.out}")
+          f"{len(excl)} excluded; {len(imp)} imputed country-years in "
+          f"{imp.unique_id.nunique()} countries -> {run.out}")
 
 
 # ---------------------------------------------------------------- backtest
 
 def _backtest(long_df: pd.DataFrame, models, profile: DatasetProfile, origins, horizon: int,
-              min_train: int, label: str) -> pd.DataFrame:
+              min_train: int, label: str, imputations: pd.DataFrame | None = None) -> pd.DataFrame:
     frames = []
     for m in models:
         if m == "ensemble":
             continue
         t0 = time.perf_counter()
-        bt = run_backtest(long_df, {m: get_forecaster(m, profile)}, origins, horizon, min_train)
+        bt = run_backtest(long_df, {m: get_forecaster(m, profile)}, origins, horizon, min_train,
+                          imputations)
         print(f"  [{label}] {m}: {len(bt)} rows, {time.perf_counter() - t0:.1f}s")
         frames.append(bt)
     bt = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
@@ -134,7 +145,8 @@ def _backtest(long_df: pd.DataFrame, models, profile: DatasetProfile, origins, h
 def stage_backtest(run: Run) -> None:
     p = run.profile
     long_df = _read_long(run)
-    bt = _backtest(long_df, run.models, p, p.origins, p.horizon, p.min_train, f"h{p.horizon}")
+    imp = _read_imputations(run)
+    bt = _backtest(long_df, run.models, p, p.origins, p.horizon, p.min_train, f"h{p.horizon}", imp)
     if bt.empty:
         raise PipelineError(f"backtest produced no rows for {run.dataset} (no eligible folds)")
     _write(bt, run.backtest_path(p.horizon))
@@ -146,7 +158,8 @@ def stage_backtest(run: Run) -> None:
         long_ids = n[n >= p.long_min_years].index
         cands = tuple(m for m in run.models if m in CANDIDATES)
         lbt = _backtest(long_df[long_df.unique_id.isin(long_ids)], cands, p, p.long_origins,
-                        p.long_horizon, p.min_train, f"h{p.long_horizon}") if len(long_ids) else None
+                        p.long_horizon, p.min_train, f"h{p.long_horizon}", imp
+                        ) if len(long_ids) else None
         if lbt is None or lbt.empty:
             print(f"  [h{p.long_horizon}] skipped: no country with >= {p.long_min_years} years "
                   "and a full long-horizon fold")
