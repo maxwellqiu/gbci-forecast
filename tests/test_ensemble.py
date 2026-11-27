@@ -50,7 +50,7 @@ def test_registry_unknown():
     with pytest.raises(KeyError):
         get_forecaster("foo")
     with pytest.raises(KeyError):
-        get_forecaster("mlp")
+        get_forecaster("nonexistent")
 
 
 def test_registry_excluded_for_profile():

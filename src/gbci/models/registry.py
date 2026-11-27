@@ -8,6 +8,7 @@ from gbci.config import ENSEMBLE_MEMBERS, PROFILES, DatasetProfile
 from gbci.models import stats
 from gbci.models.ensemble import add_ensemble
 from gbci.models.global_lgbm import forecast_lgbm
+from gbci.models.global_mlp import forecast_mlp
 from gbci.models.hybrid import forecast_hybrid
 
 
@@ -18,6 +19,10 @@ def _plain(f):
 def _lgbm(use_id):
     return lambda p: partial(forecast_lgbm, use_id=use_id, h_cal=p.conformal_h_cal,
                              min_fit=p.conformal_min_fit)
+
+
+def _mlp(p):
+    return partial(forecast_mlp, h_cal=p.conformal_h_cal, min_fit=p.conformal_min_fit)
 
 
 def _ensemble(profile: DatasetProfile) -> Forecaster:
@@ -39,6 +44,7 @@ _FACTORIES = {
     "arima": _plain(stats.forecast_arima),
     "lgbm_id": _lgbm(True),
     "lgbm_noid": _lgbm(False),
+    "mlp": _mlp,
     "hybrid": _plain(forecast_hybrid),
     "ensemble": _ensemble,
 }

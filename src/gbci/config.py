@@ -32,7 +32,7 @@ SELECTION_H = 10
 SELECTION_TOL = 0.05
 ENSEMBLE_MEMBERS = ("drift", "ets", "arima", "lgbm_id")
 CANDIDATES = (
-    "linear", "naive", "drift", "ets", "arima", "lgbm_id", "lgbm_noid", "ensemble",
+    "linear", "naive", "drift", "ets", "arima", "lgbm_id", "lgbm_noid", "ensemble", "mlp",
 )
 
 SEED = 42
