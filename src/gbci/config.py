@@ -71,3 +71,6 @@ PROFILES = {
         None, None, None, 3, 5, False, ("hybrid", "mlp"),
     ),
 }
+
+# Global conformal intervals: minimum number of series with enough history
+CONFORMAL_MIN_SERIES = 3
