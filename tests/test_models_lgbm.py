@@ -60,3 +60,31 @@ def test_lgbm_eurostat_profile_short_series():
     out = get_forecaster("lgbm_id", PROFILES["eurostat"])(train, 3)
     assert len(out) == 12 and set(out.ds) == {2019, 2020, 2021}
     assert out[["y_hat", "lo95", "hi95"]].notna().all().all()
+
+
+def _spy_point(seen):
+    def point(t, k):
+        seen.append(t.copy())
+        last = t.sort_values("ds").groupby("unique_id").tail(1)
+        rows = [dict(unique_id=r.unique_id, ds=int(r.ds) + s, y_hat=float(r.y))
+                for r in last.itertuples() for s in range(1, k + 1)]
+        return pd.DataFrame(rows)
+    return point
+
+
+@pytest.mark.parametrize("h,h_cal", [(10, 10), (3, 10), (3, 3)])
+def test_conformal_calibration_fit_is_calendar_aligned(h, h_cal):
+    # three long series and one short (non-qualifying) series, all ending in 2012
+    parts = [pd.DataFrame({"unique_id": u, "ds": np.arange(s, 2013), "y": 1.0 + 0.01 * i})
+             for i, (u, s) in enumerate([("AAA", 1970), ("BBB", 1975), ("CCC", 1980), ("SHO", 1991)])]
+    train = pd.concat(parts, ignore_index=True)
+    seen = []
+    global_conformal(train, h, _spy_point(seen), h_cal=h_cal, min_fit=15)
+    (fit,) = seen
+    k = min(h, h_cal)
+    last = train.groupby("unique_id").ds.max()
+    fit_last = fit.groupby("unique_id").ds.max()
+    assert (fit_last <= last[fit_last.index] - k).all()
+    assert fit.ds.max() <= 2012 - k  # no held-out calendar year reaches the fit
+    n_short = (train.unique_id == "SHO").sum()
+    assert ("SHO" in set(fit.unique_id)) == (n_short - k >= 15)

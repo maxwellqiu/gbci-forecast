@@ -21,6 +21,13 @@ def extend_quantiles(q_cal: np.ndarray, h: int) -> np.ndarray:
 def global_conformal(train: pd.DataFrame, h: int,
                      point_fn: Callable[[pd.DataFrame, int], pd.DataFrame],
                      levels=LEVELS, h_cal: int = 10, min_fit: int = 15) -> dict[int, np.ndarray]:
+    """Per-step absolute-error quantiles from one calibration fit.
+
+    The last k = min(h, h_cal) points of EVERY series are removed for the calibration fit
+    (so no series contributes a calendar year that is held out for another); series left
+    with fewer than ``min_fit`` points are dropped from that fit. Errors are scored only on
+    the qualifying series (>= min_fit + h_cal points).
+    """
     k = min(h, h_cal)
     sizes = train.groupby("unique_id").size()
     qual = set(sizes[sizes >= min_fit + h_cal].index)
@@ -29,10 +36,10 @@ def global_conformal(train: pd.DataFrame, h: int,
             f"global_conformal needs >= {CONFORMAL_MIN_SERIES} series with >= {min_fit + h_cal} "
             f"points; got {len(qual)}")
     train = train.sort_values(["unique_id", "ds"])
-    is_q = train["unique_id"].isin(qual)
     rank_from_end = train.groupby("unique_id").cumcount(ascending=False)
-    held = train[is_q & (rank_from_end < k)]
-    fit = train[~(is_q & (rank_from_end < k))]
+    head = train[rank_from_end >= k]
+    fit = head[head["unique_id"].map(head.groupby("unique_id").size()) >= min_fit]
+    held = train[train["unique_id"].isin(qual) & (rank_from_end < k)]
     fc = point_fn(fit.reset_index(drop=True), k)
     m = held.merge(fc[["unique_id", "ds", "y_hat"]], on=["unique_id", "ds"], how="inner")
     if len(m) != len(held):
