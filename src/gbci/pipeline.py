@@ -359,6 +359,27 @@ def stage_crossdataset(out: Path) -> None:
 
     plot_who_vs_gbd(a, b, END_YEAR, cross / "F7_who_vs_gbd_p.png")
     print(f"  WHO vs GBD p_on_track {END_YEAR}: {res}")
+    _same_model_t7b(out, cross)
+
+
+def _same_model_t7b(out: Path, cross: Path) -> None:
+    """Post-hoc T7b: WHO vs GBD with each dataset's selected model applied to both."""
+    from gbci.crossval import same_model_comparison
+
+    longs = {ds: out / ds / "clean_long.csv" for ds in ("who", "gbd")}
+    if not all(p.exists() for p in longs.values()):
+        print("  T7b skipped: who and gbd clean_long.csv are needed")
+        return
+    models = [read_selection(out / ds / "selection.json")[0] for ds in ("who", "gbd")]
+    table, assessed = same_model_comparison(
+        {ds: pd.read_csv(p, dtype={"unique_id": str}) for ds, p in longs.items()},
+        models, year=END_YEAR)
+    _write(table, cross / "T7b_same_model.csv")
+    for (m, ds), df in assessed.items():
+        _write(df, cross / f"T7b_assess_{m}_{ds}.csv")
+    for r in table.itertuples():
+        print(f"  T7b (post hoc) {r.model} on both: n={r.n_countries}, r={r.pearson_r:.3f}, "
+              f"kappa={r.kappa:.2f}, on track who/gbd {r.on_track_who}/{r.on_track_gbd}")
 
 
 def parse_args(argv=None) -> argparse.Namespace:
