@@ -44,6 +44,12 @@ GBD_NAME_OVERRIDES = {
     "Saint Kitts and Nevis": "KNA",
     "Saint Vincent and the Grenadines": "VCT",
     "Taiwan (Province of China)": "TWN",
+    # GBD 2023 spellings (the World Bank list uses "Somalia, Fed. Rep." etc.)
+    "Taiwan": "TWN",
+    "Somalia": "SOM",
+    "Puerto Rico": "PRI",
+    "Nauru": "NRU",
+    "United States Virgin Islands": "VIR",
     "Palestine": "PSE",
     "Hong Kong Special Administrative Region of China": "HKG",
     "Macao Special Administrative Region of China": "MAC",
@@ -179,7 +185,7 @@ def load_long(dataset: str, raw_dir: Path = DATA_RAW, max_gap_fill: int = MAX_GA
                 "GBD Estimate = Cause of death or injury; Measure = Deaths; "
                 "Metric = Rate; Cause = Breast cancer; Location = All countries "
                 "and territories; Age = Age-standardized; Sex = Female; "
-                "Year = 1990-2023. Download the CSV, rename it to "
+                "Year = 1980-2023. Download the CSV, rename it to "
                 f"{GBD_FILE} and place it in {raw_dir}/."
             )
         df = read_gbd(path, gbd_iso_map(snapshot_path("wb", raw_dir)))
