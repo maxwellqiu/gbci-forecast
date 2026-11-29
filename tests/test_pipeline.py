@@ -495,3 +495,30 @@ def test_check_reproduction_selection_and_missing_files(tmp_path):
     df = pd.read_csv(p)
     df[~((df.model == "naive") & (df.h == 1))].to_csv(p, index=False)
     assert _repro(tmp_path / "old", tmp_path / "new3")[0] == 1
+
+
+def test_f1_labels_main_model_after_takeover(bayes_runs, monkeypatch):
+    """F1 plots projection_main.csv, which holds the main model: after a takeover it must be
+    labelled bayes, not the pre-registered best (F2/F3 keep best)."""
+    import gbci.report as R
+    seen = {}
+    real_f1, real_f2 = R.fig_trajectories, R.fig_mase_by_h
+
+    def f1(out, long_df, proj, model):
+        seen["f1"], seen["proj"] = model, set(proj.model)
+        return real_f1(out, long_df, proj, model)
+
+    def f2(out, scores, best):
+        seen["f2"] = best
+        return real_f2(out, scores, best)
+
+    monkeypatch.setattr(R, "fig_trajectories", f1)
+    monkeypatch.setattr(R, "fig_mase_by_h", f2)
+    c = bayes_runs["c"]
+    sel = json.loads((c / "selection.json").read_text())
+    R.make_report(c, PROFILES["who"])
+    assert seen["f1"] == "bayes" == sel["main_model"] and seen["proj"] == {"bayes"}
+    assert seen["f2"] == sel["best"] != "bayes"
+    R.make_report(bayes_runs["a"], PROFILES["who"])  # no takeover: main model is best
+    a_sel = json.loads((bayes_runs["a"] / "selection.json").read_text())
+    assert seen["f1"] == a_sel["best"] and seen["proj"] == {a_sel["best"]}

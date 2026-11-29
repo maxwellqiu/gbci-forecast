@@ -276,7 +276,10 @@ def make_report(out: Path, profile: DatasetProfile) -> tuple[list[Path], list[st
         else:
             written.append(fn())
 
-    attempt("F1", [long_df], lambda: fig_trajectories(out, long_df, proj, best))
+    # F1 plots projection_main.csv, i.e. the main model (the takeover winner, if any);
+    # F2/F3 highlight the pre-registered selection (best).
+    main_model = sel.get("main_model", best)
+    attempt("F1", [long_df], lambda: fig_trajectories(out, long_df, proj, main_model))
     attempt("F2", [scores], lambda: fig_mase_by_h(out, scores, best))
     attempt("F3", [scores], lambda: fig_coverage(out, scores, best))
     attempt("F4", [t3["main"]], lambda: fig_prob_by_group(out, t3["main"], groups, year))
