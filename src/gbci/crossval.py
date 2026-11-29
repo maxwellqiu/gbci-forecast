@@ -67,3 +67,39 @@ def assessment_agreement(a: pd.DataFrame, b: pd.DataFrame, year: int = 2040) -> 
         r = float(np.corrcoef(m.a, m.b)[0, 1])
     return dict(n_countries=n, pearson_r=r, kappa=float(_kappa(ca, cb)),
                 frac_same_class=float(np.mean(ca == cb)))
+
+
+SAME_MODEL_COLS = ["model", "year", "n_countries", "pearson_r", "kappa", "frac_same_class",
+                   "on_track_who", "on_track_gbd", "median_ratio_who", "median_ratio_gbd"]
+
+
+def same_model_comparison(long_by_ds: dict[str, pd.DataFrame], models, year: int = 2040
+                          ) -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame]]:
+    """Post-hoc (not pre-registered): WHO vs GBD on-track agreement with the model held fixed.
+
+    Each model in ``models`` is assessed on both ``long_by_ds["who"]`` and
+    ``long_by_ds["gbd"]``, each restricted to the countries the two share, so within a row
+    only the data source differs (global models are also trained on the same country pool).
+    ``median_ratio_*`` is the median of projected rate / 2020 baseline at ``year``.
+    Returns the table and the assessments keyed by ``(model, dataset)``.
+    """
+    from gbci.project import assess  # project imports this module
+
+    who, gbd = long_by_ds["who"], long_by_ds["gbd"]
+    shared = sorted(set(who.unique_id) & set(gbd.unique_id))
+    rows, assessed = [], {}
+    for m in dict.fromkeys(models):
+        if not shared:
+            rows.append(dict(model=m, year=year, n_countries=0))
+            continue
+        res = {}
+        for ds, long_df in (("who", who), ("gbd", gbd)):
+            sub = long_df[long_df.unique_id.isin(shared)].reset_index(drop=True)
+            res[ds] = assessed[(m, ds)] = assess(sub, m, profile=PROFILES[ds])
+        row = dict(model=m, year=year, **assessment_agreement(res["who"], res["gbd"], year))
+        for ds, t in res.items():
+            t = t[t.year == year]
+            row[f"on_track_{ds}"] = int((t.p_on_track >= CLASS_THRESHOLD).sum())
+            row[f"median_ratio_{ds}"] = float((t.y_hat_rate / t.baseline_rate).median())
+        rows.append(row)
+    return pd.DataFrame(rows).reindex(columns=SAME_MODEL_COLS), assessed

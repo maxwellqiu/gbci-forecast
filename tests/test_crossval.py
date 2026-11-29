@@ -4,7 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from gbci.crossval import assessment_agreement, rank_agreement, rank_table
+from gbci.crossval import (
+    assessment_agreement, rank_agreement, rank_table, same_model_comparison,
+)
 from gbci.pipeline import main
 
 CANDS = ("naive", "drift", "ets")
@@ -110,3 +112,57 @@ def test_crossdataset_needs_two_datasets(tmp_path, capsys):
         main(["crossdataset", "--out", str(tmp_path)])
     assert e.value.code != 0
     assert "at least 2" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- post-hoc same-model T7b
+
+def test_same_model_identical_data(synthetic_long):
+    table, assessed = same_model_comparison(
+        {"who": synthetic_long, "gbd": synthetic_long.copy()}, ["drift"])
+    assert len(table) == 1
+    r = table.iloc[0]
+    assert r.model == "drift" and r.n_countries == synthetic_long.unique_id.nunique()
+    assert r.frac_same_class == 1.0 and r.on_track_who == r.on_track_gbd
+    assert np.isnan(r.pearson_r) or r.pearson_r == pytest.approx(1.0)
+    assert r.median_ratio_who == pytest.approx(r.median_ratio_gbd)
+    assert set(assessed) == {("drift", "who"), ("drift", "gbd")}
+
+
+def test_same_model_restricts_to_shared_countries(synthetic_long):
+    who = synthetic_long[synthetic_long.unique_id.isin(["AAA", "BBB", "CCC"])]
+    gbd = synthetic_long[synthetic_long.unique_id.isin(["BBB", "CCC", "DDD"])]
+    table, assessed = same_model_comparison({"who": who, "gbd": gbd}, ["drift"])
+    assert table.n_countries.iloc[0] == 2
+    for df in assessed.values():
+        assert set(df.unique_id) == {"BBB", "CCC"}
+
+
+def test_same_model_dedupes_models(synthetic_long):
+    table, _ = same_model_comparison(
+        {"who": synthetic_long, "gbd": synthetic_long}, ["drift", "drift", "naive"])
+    assert list(table.model) == ["drift", "naive"]
+
+
+def test_same_model_no_shared_countries(synthetic_long):
+    who = synthetic_long[synthetic_long.unique_id == "AAA"]
+    gbd = synthetic_long[synthetic_long.unique_id == "BBB"]
+    table, assessed = same_model_comparison({"who": who, "gbd": gbd}, ["drift"])
+    assert table.n_countries.iloc[0] == 0 and assessed == {}
+
+
+def test_crossdataset_stage_writes_same_model_table(tmp_path, synthetic_long):
+    for ds in ("who", "gbd"):
+        _make_ds(tmp_path, ds, [1.0, 2.0, 3.0], True)
+        synthetic_long.to_csv(tmp_path / ds / "clean_long.csv", index=False)
+    main(["crossdataset", "--out", str(tmp_path)])
+    t = pd.read_csv(tmp_path / "cross" / "T7b_same_model.csv")
+    assert list(t.model) == ["naive"]  # both selections name naive as best
+    assert (tmp_path / "cross" / "T7b_assess_naive_gbd.csv").exists()
+
+
+def test_crossdataset_stage_same_model_skipped_without_long(tmp_path, capsys):
+    for ds in ("who", "gbd"):
+        _make_ds(tmp_path, ds, [1.0, 2.0, 3.0], True)
+    main(["crossdataset", "--out", str(tmp_path)])
+    assert not (tmp_path / "cross" / "T7b_same_model.csv").exists()
+    assert "T7b skipped" in capsys.readouterr().out
