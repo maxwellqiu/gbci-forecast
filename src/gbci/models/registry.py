@@ -3,6 +3,7 @@ from functools import partial
 
 import pandas as pd
 
+from gbci import config
 from gbci.backtest import Forecaster
 from gbci.config import ENSEMBLE_MEMBERS, PROFILES, DatasetProfile
 from gbci.models import stats
@@ -36,6 +37,17 @@ def _ensemble(profile: DatasetProfile) -> Forecaster:
     return run
 
 
+def _bayes(profile: DatasetProfile, groups: pd.Series | None = None,
+           missing: pd.DataFrame | None = None) -> Forecaster:
+    if groups is None:
+        raise ValueError("'bayes' needs groups (unique_id -> region)")
+    from gbci.models.bayes import forecast_bayes  # lazy: keeps jax out of other imports
+    return partial(forecast_bayes, groups=groups, missing=missing, **config.BAYES)
+
+
+# Factories that take the country context (groups, missing) besides the profile.
+_CONTEXT = {"bayes"}
+
 _FACTORIES = {
     "linear": _plain(stats.forecast_linear),
     "naive": _plain(stats.forecast_naive),
@@ -47,12 +59,19 @@ _FACTORIES = {
     "mlp": _mlp,
     "hybrid": _plain(forecast_hybrid),
     "ensemble": _ensemble,
+    "bayes": _bayes,
 }
 
 
-def get_forecaster(name: str, profile: DatasetProfile = PROFILES["who"]) -> Forecaster:
+def get_forecaster(name: str, profile: DatasetProfile = PROFILES["who"],
+                   groups: pd.Series | None = None,
+                   missing: pd.DataFrame | None = None) -> Forecaster:
+    """``groups`` (unique_id -> region) and ``missing`` (unique_id, ds rows treated as
+    unobserved) are used only by context-aware models (``bayes``)."""
     if name in profile.exclude_models:
         raise KeyError(f"{name!r} is excluded for dataset {profile.name!r}")
     if name not in _FACTORIES:
         raise KeyError(f"unknown forecaster {name!r}; known: {sorted(_FACTORIES)}")
+    if name in _CONTEXT:
+        return _FACTORIES[name](profile, groups=groups, missing=missing)
     return _FACTORIES[name](profile)

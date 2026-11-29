@@ -40,6 +40,10 @@ CANDIDATES = (
 )
 
 SEED = 42
+
+# Hierarchical Bayesian model (models/bayes.py). Initial values; finalised on dev origins only.
+BAYES = dict(window=30, num_warmup=500, num_samples=500, num_chains=4, rhat_max=1.01)
+
 DATA_RAW = Path("data/raw")
 OUTPUTS = Path("outputs")
 
