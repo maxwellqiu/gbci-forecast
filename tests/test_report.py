@@ -26,3 +26,13 @@ def test_income_colours_distinct():
     for i in range(len(rgb)):
         for j in range(i + 1, len(rgb)):
             assert np.abs(rgb[i] - rgb[j]).max() > 0.35, (INCOME_ORDER[i], INCOME_ORDER[j])
+
+
+def test_plot_required_vs_recent_writes_png(tmp_path):
+    from gbci.report import plot_required_vs_recent
+    t = pd.DataFrame({"unique_id": ["A", "B"], "recent_pct": [-2.0, -0.5], "recent_lo": [-3.0, -1.0],
+                      "recent_hi": [-1.0, 0.0], "req_2040_pct": [-1.0, -4.0]})
+    g = pd.DataFrame({"code": ["A", "B"], "region": ["X", "Y"], "income": ["High", "High"]})
+    p = tmp_path / "f.png"
+    plot_required_vs_recent(t, g, p)
+    assert p.exists() and p.stat().st_size > 0

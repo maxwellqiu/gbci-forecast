@@ -306,3 +306,31 @@ def plot_who_vs_gbd(a: pd.DataFrame, b: pd.DataFrame, year: int, path: Path) -> 
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=DPI, bbox_inches="tight")
     plt.close(fig)
+
+
+def plot_required_vs_recent(table: pd.DataFrame, groups: pd.DataFrame, path: Path) -> None:
+    """F8: per country, recent annual change (point, 95% CI) against the change required
+    from the latest year to reach the 2040 target (x), grouped by region."""
+    g = groups.rename(columns={"code": "unique_id"})[["unique_id", "region"]]
+    t = table.merge(g, on="unique_id", how="left")
+    t["region"] = t["region"].fillna("Other")
+    t = t.sort_values(["region", "unique_id"]).reset_index(drop=True)
+    n = len(t)
+    y = np.arange(n)[::-1]
+    fig, ax = plt.subplots(figsize=(6, max(3.0, 0.22 * n + 1.5)))
+    ax.axvline(0, color=GRID, lw=1)
+    ax.axvline(-2.5, color=GRID, lw=1, ls="--")
+    ax.errorbar(t.recent_pct, y, xerr=[t.recent_pct - t.recent_lo, t.recent_hi - t.recent_pct],
+                fmt="o", ms=3.5, color=BLUE, elinewidth=0.8, capsize=0, zorder=2)
+    ax.scatter(t.req_2040_pct, y, marker="x", s=22, color="black", zorder=3)
+    ax.set_yticks(y)
+    ax.set_yticklabels([f"{u} ({r})" for u, r in zip(t.unique_id, t.region)], fontsize=6)
+    ax.set(xlabel="Annual change in mortality rate (%)",
+           title="Recent change (dot, 95% CI) vs required for 2040 (x)")
+    ax.legend(handles=[Line2D([], [], marker="o", color=BLUE, ls="", label="recent (last 10 obs.)"),
+                       Line2D([], [], marker="x", color="black", ls="", label="required by 2040"),
+                       Line2D([], [], color=GRID, ls="--", label="-2.5% target")],
+              fontsize=6, loc="best", frameon=False)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    _save(fig, path)
