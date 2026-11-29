@@ -146,7 +146,7 @@ ARIMA (Holm 0.011), the MLP (Holm 0.0002), the hybrid (Holm 0.024), naive and th
 trend are worse.
 
 Projecting with LightGBM without ID, 1 of 201 countries is on track for 2030 (Armenia,
-p = 0.63) and none for 2040; the median probabilities are 0.001 and 0.005. With the
+p = 0.65) and none for 2040; the median probabilities are 0.001 and 0.005. With the
 second-best model Armenia is also on track in 2040; fitting on pre-2020 data drops it in
 2030; `covid_interp` and `nofill` change no call (`T3b_sensitivity_agreement.csv`).
 
