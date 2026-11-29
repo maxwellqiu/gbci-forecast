@@ -222,8 +222,8 @@ country in common. The probabilities agree better with the model fixed (r = 0.44
 
 ### Pending
 
-- Novelty check against the GBD 2023 breast-cancer analysis (Lancet Oncology, 2026): waits
-  for the author to read it.
+- Novelty check against the GBD 2023 breast-cancer analysis (Lancet Oncology, 2026): main
+  text read (`docs/lit-check.md`, verdict novel); its appendices are still unread.
 
 ## Citation
 
