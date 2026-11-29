@@ -1,6 +1,8 @@
 """Calendar-aligned rolling-origin folds and the backtest runner."""
+import warnings
 from typing import Callable, NamedTuple
 
+import numpy as np
 import pandas as pd
 
 from gbci.config import HORIZON, MIN_TRAIN, ORIGINS
@@ -97,3 +99,66 @@ def run_backtest(long_df: pd.DataFrame, forecasters: dict[str, Forecaster], orig
     if not frames:
         return pd.DataFrame(columns=FC_COLS)
     return pd.concat(frames, ignore_index=True)
+
+
+PROB_COLS = ["unique_id", "origin", "model", "p"]
+
+
+def run_backtest_bayes(long_df: pd.DataFrame, groups: pd.Series, origins=ORIGINS,
+                       horizon: int = HORIZON, min_train: int = MIN_TRAIN,
+                       imputations: pd.DataFrame | None = None, bayes_kwargs: dict | None = None):
+    """Backtest the hierarchical Bayesian model on the folds ``run_backtest`` uses.
+
+    One fit per fold; imputed training years are masked (``missing``). Returns
+    (rows in FC_COLS, retro on-track probabilities ``unique_id, origin, model, p``, per-fold
+    diagnostics with an ``origin`` column). p = share of predictive draws whose mean over
+    h=8..10 is <= the sample's target (empty when horizon < 10). Imputed test years are
+    never scored."""
+    # local imports: models.bayes imports FORECAST_COLS from this module
+    from gbci.config import BAYES, SEED
+    from gbci.models.bayes import fit_bayes, frame_from_draws, predict_draws
+    from gbci.retro import retro_samples
+
+    kw = {**BAYES, **(bayes_kwargs or {})}
+    kw.setdefault("seed", SEED)
+    seed, rhat_max = kw["seed"], kw["rhat_max"]
+    imp = imputations if imputations is not None else pd.DataFrame(
+        columns=["unique_id", "ds", "bridge_end"])
+    frames, prob_frames, diags = [], [], []
+    for fold in make_folds(long_df, origins, horizon, min_train, imputations):
+        train_keys = pd.MultiIndex.from_frame(fold.train[["unique_id", "ds"]])
+        imp_keys = pd.MultiIndex.from_frame(imp[["unique_id", "ds"]])
+        missing = imp[imp_keys.isin(train_keys)] if len(imp) else None
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # re-reported below with the origin
+            fit = fit_bayes(fold.train, groups, missing, **kw)
+        diag = fit.diagnostics
+        n_div = int(diag.n_divergent.max()) if len(diag) else 0
+        bad = diag[diag.rhat > rhat_max]
+        if len(bad) or n_div:
+            worst = f"{bad.rhat.max():.3f}" if len(bad) else "n/a"
+            warnings.warn(f"bayes origin {fold.origin}: max R-hat {worst} "
+                          f"({len(bad)} parameters > {rhat_max}), {n_div} divergent transitions",
+                          stacklevel=2)
+        diags.append(diag.assign(origin=fold.origin))
+        y_draws, _ = predict_draws(fit, horizon, seed)
+        out = frame_from_draws(fit, y_draws)
+        scored = _drop_imputed(fold.test, imputations)
+        out = out.merge(scored[["unique_id", "ds", "y"]], on=["unique_id", "ds"], how="inner")
+        out["origin"] = fold.origin
+        out["h"] = out.ds - fold.origin
+        frames.append(out[FC_COLS])
+        if horizon >= 10:
+            keys = pd.DataFrame({"unique_id": fit.ids, "origin": fold.origin})
+            samples = retro_samples(long_df, imp, keys, horizon=10)
+            col = {u: i for i, u in enumerate(fit.ids)}
+            rows = []
+            for uid, target in zip(samples.unique_id, samples.target):
+                m = y_draws[:, col[uid], 7:10].mean(axis=-1)
+                rows.append((uid, fold.origin, "bayes", float(np.mean(m <= target))))
+            prob_frames.append(pd.DataFrame(rows, columns=PROB_COLS))
+    rows_df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=FC_COLS)
+    probs = pd.concat(prob_frames, ignore_index=True) if prob_frames else pd.DataFrame(columns=PROB_COLS)
+    diag_df = pd.concat(diags, ignore_index=True) if diags else pd.DataFrame(
+        columns=["param", "rhat", "ess", "n_divergent", "origin"])
+    return rows_df, probs, diag_df

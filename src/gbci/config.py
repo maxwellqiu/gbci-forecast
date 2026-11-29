@@ -42,6 +42,10 @@ CANDIDATES = (
 SEED = 42
 
 # Hierarchical Bayesian model (models/bayes.py). Initial values; finalised on dev origins only.
+# Dev origins tune; the takeover rule is judged on test origins only.
+DEV_ORIGINS = (2004, 2006)
+TEST_ORIGINS = (2008, 2010, 2012)
+TAKEOVER_TOL = 0.05
 BAYES = dict(window=30, num_warmup=500, num_samples=500, num_chains=4, rhat_max=1.01)
 
 DATA_RAW = Path("data/raw")
@@ -72,12 +76,13 @@ class DatasetProfile:
     project: bool
     exclude_models: tuple[str, ...]
     lgbm_lags: tuple[int, ...] = (1, 2, 3, 4, 5)
+    takeover: bool = False
 
 
 PROFILES = {
     "who": DatasetProfile(
         "who", MIN_YEARS, MIN_LAST_YEAR, ORIGINS, HORIZON, MIN_TRAIN,
-        LONG_HORIZON, LONG_ORIGINS, LONG_MIN_YEARS, 10, 15, True, (),
+        LONG_HORIZON, LONG_ORIGINS, LONG_MIN_YEARS, 10, 15, True, (), takeover=True,
     ),
     "gbd": DatasetProfile(
         "gbd", 30, 2018, (2009, 2010, 2011, 2012, 2013), 10, 20,

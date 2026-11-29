@@ -3,7 +3,8 @@ import pandas as pd
 import pytest
 
 from gbci.evaluate import (
-    country_dm, mase_scales, read_selection, score, select_model, write_selection,
+    country_dm, mase_scales, read_main_model, read_selection, score, select_model, takeover,
+    write_selection,
 )
 
 
@@ -166,3 +167,101 @@ def test_country_dm_averages_origins_per_country():
     assert r["t"] == pytest.approx(t.statistic) and r["p_t"] == pytest.approx(t.pvalue)
     pooled = stats.ttest_1samp(np.ravel(list(diffs.values())), 0)
     assert r["t"] != pytest.approx(pooled.statistic)
+
+
+# ---- takeover rule
+
+def _bt_takeover(prop_factor=1.04, dev_bad=False, h=10):
+    rows = []
+    for o in (2004, 2006, 2008, 2010, 2012):
+        for u in ("A", "B"):
+            for model in ("ref", "bayes"):
+                err = 0.1 * (prop_factor if model == "bayes" else 1.0)
+                if model == "bayes" and dev_bad and o in (2004, 2006):
+                    err = 5.0
+                lo, hi = (0.5, 1.5) if model == "bayes" else (1.05, 1.2)  # bayes covers y, ref does not
+                rows.append((u, o, o + h, h, model, 1.0 + err, lo, hi, lo, hi, 1.0))
+    return pd.DataFrame(rows, columns=["unique_id", "origin", "ds", "h", "model", "y_hat",
+                                       "lo80", "hi80", "lo95", "hi95", "y"])
+
+
+def _tscales(bt):
+    return bt[["unique_id", "origin"]].drop_duplicates().assign(scale=0.1)
+
+
+def _probs(bt, p_ref=0.5, p_prop=0.3):
+    k = bt[["unique_id", "origin"]].drop_duplicates()
+    k = k[k.origin.isin((2008, 2010, 2012))]
+    samp = k.assign(B=0.0, A=0.0, target=0.0, label=False)
+    pr = pd.concat([k.assign(model="ref", p=p_ref), k.assign(model="bayes", p=p_prop)])
+    return samp, pr
+
+
+def test_takeover_all_three_pass():
+    bt = _bt_takeover(1.04)
+    samples, probs = _probs(bt)
+    r = takeover(bt, _tscales(bt), samples, probs, "ref")
+    assert r["pass_mase"] and r["pass_cov"] and r["pass_brier"] and r["takeover"] is True
+    assert r["mase_prop"] / r["mase_ref"] == pytest.approx(1.04, rel=1e-2)
+    assert r["origins"] == [2008, 2010, 2012] and r["n_cells"] == 6 and r["n_samples"] == 6
+    import json
+    json.dumps(r)
+
+
+def test_takeover_one_fails():
+    bt = _bt_takeover(1.06)
+    samples, probs = _probs(bt)
+    r = takeover(bt, _tscales(bt), samples, probs, "ref")
+    assert r["pass_mase"] is False and r["takeover"] is False
+    assert r["pass_cov"] and r["pass_brier"]
+
+
+def test_takeover_brier_fails_blocks():
+    bt = _bt_takeover(1.0)
+    samples, probs = _probs(bt, p_ref=0.1, p_prop=0.6)
+    r = takeover(bt, _tscales(bt), samples, probs, "ref")
+    assert r["pass_brier"] is False and r["takeover"] is False
+
+
+def test_takeover_uses_only_test_origins():
+    a = _bt_takeover(1.04)
+    b = _bt_takeover(1.04, dev_bad=True)
+    sa, pa = _probs(a)
+    ra = takeover(a, _tscales(a), sa, pa, "ref")
+    rb = takeover(b, _tscales(b), sa, pa, "ref")
+    assert ra == rb
+
+
+def test_takeover_nan_is_false():
+    bt = _bt_takeover(1.0)
+    samples, probs = _probs(bt)
+    probs["p"] = np.nan
+    r = takeover(bt, _tscales(bt), samples, probs, "ref")
+    assert r["takeover"] is False and r["pass_brier"] is False
+
+
+def test_write_selection_without_takeover_unchanged(tmp_path):
+    p = tmp_path / "s.json"
+    write_selection(p, "A", "B", _scores([("A", 1.0, 0.9)]))
+    import json
+    assert set(json.loads(p.read_text())) == {"best", "second", "h", "scores"}
+    assert read_main_model(p) == "A"
+
+
+def test_write_selection_with_takeover_and_read_main_model(tmp_path):
+    p = tmp_path / "s.json"
+    write_selection(p, "A", "B", _scores([("A", 1.0, 0.9)]), takeover=dict(takeover=True))
+    import json
+    d = json.loads(p.read_text())
+    assert d["proposed"] == "bayes" and d["main_model"] == "bayes" and d["takeover"] == {"takeover": True}
+    assert read_main_model(p) == "bayes"
+    write_selection(p, "A", "B", _scores([("A", 1.0, 0.9)]), takeover=dict(takeover=False))
+    assert read_main_model(p) == "A"
+
+
+def test_read_main_model_falls_back_to_best(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text('{"best": "X", "second": "Y"}')
+    assert read_main_model(p) == "X"
+    p.write_text('{"best": "X", "second": "Y", "main_model": "Z"}')
+    assert read_main_model(p) == "Z"

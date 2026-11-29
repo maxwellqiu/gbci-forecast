@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from gbci.config import CANDIDATES, SELECTION_H, SELECTION_TOL
+from gbci.config import CANDIDATES, SELECTION_H, SELECTION_TOL, TAKEOVER_TOL, TEST_ORIGINS
 from gbci.metrics import coverage, mae, mase_scale, rmse, smape
 
 SCORE_COLS = ["model", "h", "mae", "rmse", "smape", "mase", "cov80", "cov95", "n"]
@@ -121,15 +121,72 @@ def select_model(scores: pd.DataFrame, candidates=CANDIDATES, h: int = SELECTION
     return best, second
 
 
+def takeover(bt: pd.DataFrame, scales: pd.DataFrame, samples: pd.DataFrame, probs: pd.DataFrame,
+             reference: str, proposed: str = "bayes", origins=TEST_ORIGINS, h: int = SELECTION_H,
+             tol: float = TAKEOVER_TOL) -> dict:
+    """Takeover rule on test ``origins`` only, both models on exactly the same data.
+
+    MASE and 95% coverage come from ``score`` on the cells both models share; the Brier score
+    from the (unique_id, origin) retro samples where both have a probability. The proposed
+    model takes over only if MASE <= (1 + tol) * reference, |cov95 - 0.95| is no worse, and
+    Brier is no worse. Any NaN criterion fails."""
+    origins = [int(o) for o in origins]
+    models = [reference, proposed]
+    b = bt[bt.origin.isin(origins) & bt.model.isin(models)]
+    s = score(b, scales, models)
+    s = s[s.h == h].set_index("model")
+    nan = float("nan")
+
+    def get(m, col):
+        return float(s.loc[m, col]) if m in s.index else nan
+
+    n_cells = int(s.loc[reference, "n"]) if reference in s.index else 0
+
+    pr = probs[probs.origin.isin(origins) & probs.model.isin(models) & probs.p.notna()]
+    p = pr.pivot_table(index=["unique_id", "origin"], columns="model", values="p", aggfunc="first")
+    brier = {reference: nan, proposed: nan}
+    n_samples = 0
+    if set(models) <= set(p.columns):
+        d = p.dropna(subset=models).reset_index().merge(
+            samples[["unique_id", "origin", "label"]], on=["unique_id", "origin"])
+        n_samples = len(d)
+        if n_samples:
+            lab = d.label.to_numpy(float)
+            for m in models:
+                brier[m] = float(np.mean((d[m].to_numpy(float) - lab) ** 2))
+
+    mase_ref, mase_prop = get(reference, "mase"), get(proposed, "mase")
+    cov_ref, cov_prop = get(reference, "cov95"), get(proposed, "cov95")
+    brier_ref, brier_prop = brier[reference], brier[proposed]
+    pass_mase = bool(mase_prop <= (1 + tol) * mase_ref)
+    pass_cov = bool(abs(cov_prop - 0.95) <= abs(cov_ref - 0.95))
+    pass_brier = bool(brier_prop <= brier_ref)
+    return dict(
+        proposed=proposed, reference=reference, origins=origins, n_cells=n_cells,
+        n_samples=int(n_samples), mase_ref=mase_ref, mase_prop=mase_prop,
+        cov95_ref=cov_ref, cov95_prop=cov_prop, brier_ref=brier_ref, brier_prop=brier_prop,
+        pass_mase=pass_mase, pass_cov=pass_cov, pass_brier=pass_brier,
+        takeover=bool(pass_mase and pass_cov and pass_brier))
+
+
 def write_selection(path: Path, best: str, second: str, scores_h10: pd.DataFrame,
-                    h: int = SELECTION_H) -> None:
+                    h: int = SELECTION_H, takeover: dict | None = None) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     recs = json.loads(scores_h10.to_json(orient="records"))
-    path.write_text(json.dumps({"best": best, "second": second, "h": int(h),
-                                "scores": recs}, indent=2))
+    out = {"best": best, "second": second, "h": int(h), "scores": recs}
+    if takeover is not None:
+        out["proposed"] = takeover.get("proposed", "bayes")
+        out["takeover"] = takeover
+        out["main_model"] = out["proposed"] if takeover.get("takeover") else best
+    path.write_text(json.dumps(out, indent=2))
 
 
 def read_selection(path: Path) -> tuple[str, str]:
     d = json.loads(Path(path).read_text())
     return d["best"], d["second"]
+
+
+def read_main_model(path: Path) -> str:
+    d = json.loads(Path(path).read_text())
+    return d.get("main_model", d["best"])

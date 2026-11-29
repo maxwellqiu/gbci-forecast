@@ -421,6 +421,12 @@ def level_draws(fit: BayesFit, year: int, seed=SEED) -> np.ndarray:
 
 def _frame(fit: BayesFit, h: int, seed: int, levels=LEVELS) -> pd.DataFrame:
     y, _ = predict_draws(fit, h, seed)
+    return frame_from_draws(fit, y, levels)
+
+
+def frame_from_draws(fit: BayesFit, y: np.ndarray, levels=LEVELS) -> pd.DataFrame:
+    """FORECAST_COLS frame (median, predictive quantiles) from y draws (S, C, h)."""
+    h = y.shape[-1]
     last = _last_years(fit)
     C = len(fit.ids)
     out = pd.DataFrame({
