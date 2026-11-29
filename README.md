@@ -32,7 +32,7 @@ not a re-run of it.
 | Dataset | Source | Coverage | Use | Licence |
 |---|---|---|---|---|
 | `who` (main) | WHO Mortality Database 2026, via [Our World in Data](https://ourworldindata.org/grapher/breast-cancer-death-rate-in-women), female, age-standardised | 1950–2024 | backtest, selection, 2030/2040 assessment | CC BY 4.0 (OWID); snapshot in `data/raw/` |
-| `gbd` | IHME Global Burden of Disease 2023, female, age-standardised death rate | 1990–2023 | validation, including countries WHO lacks | IHME terms of use; **not redistributed** (manual download below) |
+| `gbd` | IHME Global Burden of Disease 2023, female, age-standardised death rate | 1980–2023 | validation, including countries WHO lacks | IHME terms of use; **not redistributed** (manual download below) |
 | `eurostat` | Eurostat `hlth_cd_asdr2`, ICD-10 C50, female, standardised to the 2013 European population | 2011–2023 | short-horizon (h = 1–3) validation only | Eurostat reuse policy (free reuse with attribution); snapshot in `data/raw/` |
 
 Country income groups and regions come from a dated World Bank country-list snapshot.
@@ -60,7 +60,7 @@ values carry the flag "definition differs" (`d`). All values are used as if fina
 **GBD manual download.** Go to <https://vizhub.healthdata.org/gbd-results/> (free IHME
 login) and select: GBD Estimate = Cause of death or injury; Measure = Deaths;
 Metric = Rate; Cause = Breast cancer; Location = All countries and territories;
-Age = Age-standardized; Sex = Female; Year = 1990–2023. Download the CSV, rename it to
+Age = Age-standardized; Sex = Female; Year = 1980–2023. Download the CSV, rename it to
 `gbd2023_breast_female_asr.csv` and place it in `data/raw/`. Without it,
 `make data DATASET=gbd` stops with this message.
 
@@ -128,6 +128,32 @@ split on the country-ID feature, so `lgbm_id` and `lgbm_noid` are effectively on
 and fill both the best and second-best slots. The short Eurostat series use LightGBM lags
 1–2 instead of 1–5 (a per-dataset setting in `config.py`).
 
+**GBD data.** 201 countries and territories (IHME modelled estimates, 1980–2023; none
+excluded and no gaps to fill; Cook Islands, Niue and Tokelau are dropped because they are
+not World Bank economies). Origins 2009–2013 give 1,005 country-origin pairs. Mean MASE at
+h = 10 was 8.14 for LightGBM with country ID, 8.18 for the ensemble, 8.21 for LightGBM
+without ID, 8.43 for ETS, 8.91 for the MLP, 8.92 for drift, 9.30 for ARIMA, 10.55 for
+naive and 12.48 for the linear trend; the hybrid scored 9.23 (`T4_hybrid.csv`). GBD MASE
+is about three times WHO's because GBD series are smoothed model output: the in-sample
+one-step naive error that scales MASE is small, so MASE should not be compared across
+datasets in absolute terms. The three leading models are within 5% (cut-off 8.55), and
+LightGBM without ID was selected for its 95% coverage (93.9%, against 97.2% with ID and
+86.7% for the ensemble); LightGBM with ID was second. The per-country statistical models
+undercover badly on GBD (95% coverage 55–75% for naive, drift, ETS and ARIMA). On the
+country-level t-test at h = 10 (squared error) the selected model cannot be told apart
+from LightGBM with ID (p = 0.93), the ensemble (p = 0.85) or ETS (p = 0.09, Holm 0.62);
+ARIMA (Holm 0.011), the MLP (Holm 0.0002), the hybrid (Holm 0.024), naive and the linear
+trend are worse.
+
+Projecting with LightGBM without ID, 1 of 201 countries is on track for 2030 (Armenia,
+p = 0.63) and none for 2040; the median probabilities are 0.001 and 0.005. With the
+second-best model Armenia is also on track in 2040; fitting on pre-2020 data drops it in
+2030; `covid_interp` and `nofill` change no call (`T3b_sensitivity_agreement.csv`).
+
+A loader bug dropped five GBD locations (Somalia, Puerto Rico, Nauru, the US Virgin
+Islands and Taiwan) whose GBD 2023 names differ from the World Bank list; it is fixed
+and the numbers above include them. None of the five is among the 62 WHO countries.
+
 **Changes from the earlier version of these results.** A review found two bugs, now
 fixed: gap-filled values leaked future information into some backtest training windows
 and were scored as if observed, and the conformal calibration fit of the global models
@@ -160,13 +186,22 @@ dataset first) reads whichever datasets have outputs under `outputs/` and writes
 averaged), `T6b_rank_agreement.csv` (Spearman rho per dataset pair on shared models; NaN with
 fewer than 3), and, when both WHO and GBD assessments exist, `T7_who_vs_gbd.json` (Pearson r,
 Cohen's kappa and share of identical on-track classes for 2040, p >= 0.5) and
-`F7_who_vs_gbd_p.png`. It needs at least two datasets. Current result: WHO vs Eurostat shows
-no evidence of rank agreement (rho = -0.23, n = 8 models; underpowered; horizons 10 vs 3;
-all Eurostat test windows fall in 2019–2023, i.e. the COVID period).
+`F7_who_vs_gbd_p.png`. It needs at least two datasets.
+
+Model rankings agree weakly between WHO and GBD (Spearman rho = 0.25, 9 models), better
+between GBD and Eurostat (0.65, 8 models), and not at all between WHO and Eurostat
+(-0.23, 8 models; horizons 10 vs 3, and all Eurostat test windows fall in 2019–2023, the
+COVID period). All three are underpowered.
+
+On the 62 countries in both WHO and GBD, the 2040 on-track probabilities correlate weakly
+(Pearson r = 0.19). 60 of 62 countries (97%) get the same call, but only because nearly
+all are off track in both: Switzerland and Kazakhstan, on track with WHO data, are off
+track with GBD, and GBD has no on-track country, so Cohen's kappa is 0. The two
+assessments use different selected models (WHO: ensemble; GBD: LightGBM without ID), so
+this comparison mixes the effect of the data source with that of the model.
 
 ### Pending
 
-- WHO vs GBD comparison (T7/F7): waits for the author's manual IHME download (below).
 - Novelty check against the GBD 2023 breast-cancer analysis (Lancet Oncology, 2026): waits
   for the author to read it.
 
