@@ -1,7 +1,8 @@
 ---
 title: "Which countries are on track for the Global Breast Cancer Initiative target? A backtested comparison of forecasting models for national breast-cancer mortality"
 author: "Wenyang Qiu"
-status: "DRAFT, Task 13 step 1 (Methods and Results). Introduction, Discussion and Limitations are step 2."
+status: "DRAFT, Task 13 steps 1-2. Abstract and final revision are step 3."
+bibliography: references.bib
 ---
 
 <!--
@@ -9,7 +10,9 @@ Drafting rules (plan Task 13):
 - Every number below comes from outputs/ at the commit recorded in each manifest.json.
   The source table is given in brackets after each paragraph, e.g. [who/T1].
 - [CHECK] marks a fact the author must confirm before submission.
-- Do not reuse text or figures from Qiu 2024; cite it once, in the Introduction.
+- Do not reuse text or figures from Qiu 2024; it is cited once, in the Introduction.
+- Citations use pandoc keys ([@key]) from references.bib; every DOI there was checked
+  against Crossref on 2026-11-29.
 -->
 
 # Abstract
@@ -18,12 +21,56 @@ Drafting rules (plan Task 13):
 
 # Introduction
 
-*Step 2. Outline: (1) GBCI and the 2.5%/yr target; (2) the gap from `docs/lit-check.md`:
-no published study combines per-country projections, out-of-sample backtesting of several
-model classes and a per-country judgement against the target; (3) the author's 2024
-linear-trend projection as the unvalidated approach this study tests (one citation);
-(4) aims.* [CHECK: the GBD 2023 Lancet Oncology paper must be read in full before the
-novelty claim is written.]
+Breast cancer caused an estimated 764 000 deaths among women worldwide in 2023, and
+the number of deaths is forecast to rise to about 1·37 million by 2050 as populations
+grow and age [@gbd2023breast]. In 2021 WHO launched the Global Breast Cancer Initiative
+(GBCI), which asks countries to reduce age-standardised breast-cancer mortality by 2·5%
+per year, enough to avert an estimated 2·5 million deaths between 2020 and 2040
+[@anderson2021]. A fixed annual rate gives each country a concrete path: from a 2020
+baseline, the rate should fall to 77·6% of baseline by 2030 and to 60·3% by 2040.
+
+Whether countries are on that path has so far been judged mostly from past trends.
+Kim and colleagues used WHO Mortality Database series to show that breast-cancer
+mortality fell in most of 46 very-high-HDI countries in the past decade, but that only a
+few achieved reductions of 2·5% per year or more [@kim2025] [CHECK the counts against
+the full text]. Girardi and colleagues estimated breast-cancer survival for 2017–21 in
+194 countries as a GBCI baseline, with forward hold-out validation of the survival model
+[@girardi2026]. Past trends describe where countries have been, not where they will be.
+Judging a 2030 or 2040 target requires a forecast, and a forecast is only as useful as its
+demonstrated accuracy and the honesty of its uncertainty.
+
+Several studies have projected breast-cancer mortality forward. The GBD 2023 analysis
+forecast mortality for 204 countries to 2050 and concluded that many countries will fall
+short of the GBCI target without further intervention [@gbd2023breast]. Its forecasts come
+from a single framework: the GBD 2021 forecasts, driven by socio-demographic development
+and risk-factor exposures and rescaled to match 2023 estimates [@gbd2023cancer]. That
+framework was validated with a 10-year hold-out, pooled across locations and reported
+for broad cause groups [@vollset2024], and the target is assessed in a single sentence
+without a country-level judgement. Torres-Román and colleagues projected mortality to 2030
+for 17 Latin American countries [@torresroman2023], and Rauniyar and colleagues projected
+42 low- and middle-income countries to 2050 with a recurrent neural network validated on
+a random split of the data [@rauniyar2023]. An earlier analysis by the present author
+fitted regression models to WHO breast-cancer death rates and extrapolated them beyond 2020
+without out-of-sample evaluation [@qiu2024]. None of these studies compares forecasting
+methods by their out-of-sample accuracy on country series, and none reports, country by
+country, how likely the GBCI target is.
+
+Forecasting research offers clear guidance here. Methods should be compared on data they
+did not see, ideally over several forecast origins [@tashman2000]. Simple methods and
+combinations of methods are hard to beat [@makridakis2020m4]. Models trained across many
+series (global models) can outperform per-series models, but they pool behaviour across
+series that may differ [@monteromanso2021]. Interval forecasts need the same scrutiny as
+point forecasts, because a probability of meeting a target is only as reliable as the
+predictive distribution behind it.
+
+We therefore asked two questions. First, which forecasting method is most accurate and
+best calibrated for national female breast-cancer mortality, judged by a calendar-aligned
+rolling-origin backtest? We compared nine methods, from a linear trend to global machine
+learning models, and selected one with a rule fixed before any projection was run.
+Second, using that method, what is each country's probability of reaching the GBCI path
+in 2030 and 2040? We tested how robust the answers are to the choice of model, to data
+from 2020 onwards, to gap filling and to the data source, using GBD 2023 and Eurostat
+series as validation datasets.
 
 # Methods
 
@@ -68,12 +115,13 @@ transformed back to the rate scale for scoring. Nine candidates were compared:
 
 1. *Linear trend (`linear`).* Per-country ordinary least squares of log rate on year, with
    Student-t prediction intervals. This reconstructs the method of the author's earlier
-   projection [Qiu 2024]; the fitting window of that paper is not recorded, so the full
-   available history is used.
+   projection (see Introduction); the fitting window of that analysis is not recorded,
+   so the full available history is used.
 2. *Random walk (`naive`)* and *random walk with drift (`drift`).*
 3. *Exponential smoothing (`ets`)* and *ARIMA (`arima`)*, with automatic order selection
-   per country (statsforecast AutoETS and AutoARIMA, annual data, no seasonality).
-4. *Global gradient boosting (`lgbm_id`, `lgbm_noid`).* One LightGBM model trained across
+   per country (statsforecast AutoETS and AutoARIMA [@hyndman2002ets; @hyndman2008auto], annual data,
+   no seasonality).
+4. *Global gradient boosting (`lgbm_id`, `lgbm_noid`).* One LightGBM [@ke2017] model trained across
    all countries on lags 1–5 of the first-differenced log rate and forecasting
    recursively, with and without a categorical country identifier (200 trees, learning
    rate 0.05, 15 leaves, at least 10 observations per leaf).
@@ -85,7 +133,7 @@ transformed back to the rate scale for scoring. Nine candidates were compared:
    bounds of drift, ETS, ARIMA and LightGBM with country identifier.
 
 Statistical models used their own parametric prediction intervals. For the two global
-models, intervals came from pooled split-conformal prediction: the last
+models, intervals came from pooled split-conformal prediction [@lei2018]: the last
 min(h, 10) years of every series were held out, the model was refitted on the remaining
 data, and the per-step absolute errors on the held-out years were pooled across countries
 to give finite-sample 80% and 95% quantiles. Because every series loses the same number
@@ -99,7 +147,7 @@ or used for the probability assessment, and it was never a selection candidate.
 
 ## Backtest design
 
-Models were compared in a calendar-aligned rolling-origin backtest. For the WHO data the
+Models were compared in a calendar-aligned rolling-origin backtest [@tashman2000]. For the WHO data the
 forecast origins were 2004, 2006, 2008, 2010 and 2012, with horizons of 1–10 years. At each
 origin a country entered the fold if it had at least 20 training years ending at the
 origin and observations for all 10 test years, and none of its training values had been
@@ -118,13 +166,14 @@ they were 2018–2020 (h = 1–3; 99 pairs), with at least 8 training years, Lig
 ## Accuracy measures and tests
 
 On the rate scale we computed mean absolute error, root mean squared error, symmetric
-mean absolute percentage error, the mean absolute scaled error (MASE; absolute error
+mean absolute percentage error, the mean absolute scaled error (MASE [@hyndman2006mase]; absolute error
 divided by the mean absolute first difference of the country's training series up to the
 origin) and the empirical coverage of the 80% and 95% intervals.
 
-Pairs of models were compared with a country-level Diebold–Mariano-type test. For each
+Pairs of models were compared with a country-level Diebold–Mariano-type test
+[@diebold1995; @harvey1997]. For each
 country the loss difference (squared or absolute error) was averaged over origins, and a
-one-sample t-test was applied to the country means. p values were Holm-adjusted across all
+one-sample t-test was applied to the country means. p values were Holm-adjusted [@holm1979] across all
 comparisons at the same horizon and loss; a Wilcoxon signed-rank test on the same
 differences was a secondary check. Countries share calendar years, so these tests treat
 correlated units as independent and may be anti-conservative.
@@ -157,7 +206,8 @@ least 0.5.
 fitting and projecting from data up to 2019 only; (c) `covid_interp`, replacing 2020 and
 2021 by log-linear interpolation between observed 2019 and 2022 values; (d) `nofill`,
 reloading the data without gap filling (49 countries qualify). Agreement with the main
-analysis is reported as the share of countries with the same call, Cohen's kappa and the
+analysis is reported as the share of countries with the same call, Cohen's kappa
+[@cohen1960] and the
 Pearson correlation of probabilities.
 
 ## Cross-dataset validation
@@ -321,26 +371,92 @@ countries).
 
 # Discussion
 
-*Step 2. Points the results support:*
+## Principal findings
 
-- *The linear trend used in earlier work was the least accurate model at every horizon
-  and badly undercovered; simple time-series models and the ensemble do far better.*
-- *Among the leading models accuracy is statistically indistinguishable; calibration of
-  the intervals is what separates them, and it matters because the on-track probability
-  is built from interval width.*
-- *Few countries are on track (5 of 62 for 2030, 2 for 2040 on WHO data), and the calls
-  depend on post-2019 data, on the model and on the data source. The robust message is
-  the aggregate one (most countries are off track), not the country list.*
-- *Global (pooled) models trained on heterogeneous country sets can pull projections
-  toward the pooled trend; pooling choices should be reported with GBCI projections.*
+In a rolling-origin backtest on 62 countries, a linear trend in the log rate, the method
+behind several earlier projections including our own, was the least accurate of nine
+methods at every horizon, and its 95% intervals covered only about a third of outcomes ten
+years ahead. The leading methods (ETS, the equal-weight ensemble, ARIMA and the
+SARIMA+LSTM hybrid) could not be separated on accuracy. What separated them was the
+calibration of their intervals: ETS and ARIMA intervals were too narrow at ten years,
+while the ensemble's covered 98% of outcomes at ten years and 94% at fifteen. Because the
+on-track probability is computed from the predictive distribution, calibration is the
+property that matters for this purpose, and the pre-specified rule selected the ensemble
+for it.
+
+With the ensemble, few countries are on the GBCI path: 5 of 62 for 2030 and 2 for 2040.
+The median country has a probability of about one in nine of reaching the 2040 target, and
+its projected 2030 rate is about 91% of its 2020 baseline against a target of 77·6%. This
+aggregate conclusion held in every sensitivity analysis and in the GBD validation.
+The identity of the on-track countries did not. The calls changed with the second-best
+model, disappeared when data from 2020 onwards were excluded, depended on gap filling for
+two countries, and differed between WHO and GBD data even when the model was held fixed.
+
+## Comparison with other studies
+
+Our conclusion that most countries are off track agrees with the GBD 2023 analysis
+[@gbd2023breast] and with the trend analysis of Kim and colleagues [@kim2025]. It differs
+in what it can support. GBD reports a single forecast per country from one framework,
+whose validation is pooled across locations and cause groups [@vollset2024]; we compare
+methods country by country and attach a calibrated probability to each country's call.
+Our results also show why the two sources can disagree on individual countries even with
+the same model: the WHO series are registration data, while GBD series are smoothed model
+estimates, on which per-country statistical models produced intervals that were much too
+narrow.
+
+## Pooling and the choice of model
+
+On GBD data the selected model was a LightGBM trained across all 201 countries. Trained on
+the full set, it projected the 62 WHO countries to roughly flat rates; trained on those 62
+alone, it projected declines similar to the ensemble's. Global models learn a shared
+pattern of change, so their projections for countries with falling rates are pulled
+towards the average pattern of the pool, which in GBD includes many countries with rising
+rates. This is a known trade-off between local and global forecasting
+[@monteromanso2021], but its consequence here is substantive: the same method can call a
+country on or off track depending on which other countries it was trained with. Studies
+that use pooled models for GBCI monitoring should report the pool.
+
+## Implications for GBCI monitoring
+
+Three practical points follow. First, linear extrapolation of the log rate should not be
+used to judge progress towards the target: in our backtest it was both the least accurate
+and the most overconfident method. Second, a target assessment should report
+probabilities with calibrated uncertainty rather than a single projected rate, and
+country lists should be presented with their sensitivity to model and data choices.
+Third, the years from 2020 onwards carry much of the signal for the countries that appear
+on track; their status should be re-assessed as further post-pandemic data are released.
+
+## Future work
+
+Age-specific forecasts would separate the effects of screening, treatment and cohort
+changes and allow the baseline to be modelled with its uncertainty. A hierarchical model
+that shares information across similar countries, rather than across all countries, could
+keep the benefits of pooling while limiting the pull towards an unrepresentative average.
+Extending the WHO analysis to countries with shorter registration series, as the GBCI
+target applies to all countries, would require methods that combine registration data
+with modelled estimates.
 
 # Limitations
 
-*Step 2. Must cover: no age-specific data; the Gaussian approximation for p_on_track;
-the fixed baseline without uncertainty; the √h interval extension beyond 10 years; the
-17–22-year extrapolation beyond the 10-year (15-year supplementary) backtest; inclusion
-favouring high- and upper-middle-income countries with long registration series;
-DM-type tests treating countries as independent; the post hoc status of Table 4.*
+This study has several limitations. First, we modelled all-age age-standardised rates.
+Without age-specific data we cannot separate period effects from cohort effects or from
+changes in the age structure inside the standardised rate. Second, on-track probabilities
+assume a Gaussian predictive distribution on the log scale whose width is taken from the
+95% interval. This is an approximation: for the ensemble, the bounds are averages of its
+members' bounds, not quantiles of a combined distribution. Third, the 2020 baseline is a
+model prediction treated as fixed; its uncertainty is not propagated, so the probabilities
+are somewhat too confident. Fourth, the projections extend up to 22 years ahead, beyond the
+10-year main backtest and the 15-year supplementary one. For the global models, intervals
+beyond ten steps were extended by a √h rule that the backtest does not test. Fifth,
+inclusion required 30 years of registration data, so the WHO results describe 62 mostly
+high-income and upper-middle-income countries; the low-income countries where GBD
+estimates the highest mortality are represented only in the GBD validation. Sixth, the
+Diebold–Mariano-type tests treat countries as independent, although countries share
+calendar years; the reported p values may therefore be too small. Seventh, gap filling
+created two of the five 2030 on-track countries, and every on-track call depended on
+data from 2020 onwards, a period affected by COVID-19. Finally, the same-model comparison
+of WHO and GBD (Table 4) was added after the results were seen and should be read as
+exploratory.
 
 # Figures
 
@@ -354,5 +470,4 @@ DM-type tests treating countries as independent; the post hoc status of Table 4.
 
 # References
 
-*To be compiled in `references.bib` (step 2).* Qiu W. Applied and Computational
-Engineering 2024;47:207–212. doi:10.54254/2755-2721/47/20241357.
+<!-- generated by pandoc --citeproc from references.bib -->
