@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "gbci-forecast: backtested forecasts of national breast-cancer mortality against the WHO Global Breast Cancer Initiative target"
+authors:
+  - family-names: Qiu
+    given-names: Wenyang
+version: v1.0-preprint
+doi: 10.5281/zenodo.24658676
+license: MIT
+repository-code: "https://github.com/maxwellqiu/gbci-forecast"
+keywords:
+  - breast cancer
+  - mortality
+  - forecasting
+  - Global Breast Cancer Initiative

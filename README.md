@@ -225,6 +225,12 @@ country in common. The probabilities agree better with the model fixed (r = 0.44
 - Novelty check against the GBD 2023 breast-cancer analysis (Lancet Oncology, 2026): waits
   for the author to read it.
 
+## Citation
+
+Archived at Zenodo, doi:[10.5281/zenodo.24658676](https://doi.org/10.5281/zenodo.24658676)
+(version v1.0-preprint; the DOI resolves once that version is published). See
+`CITATION.cff`.
+
 ## Licence
 
 The code is released under the MIT licence (`LICENSE`). The data snapshots in `data/raw/`

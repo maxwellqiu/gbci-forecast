@@ -178,8 +178,9 @@ also trained on those 62 only), so that within a model only the data source diff
 Python 3.11 with pandas, statsforecast 2.1.1, mlforecast 1.1.0, LightGBM 4.7.0 and PyTorch
 2.15.0; random seed 42. The full pipeline, tests and pinned data snapshots (except the GBD
 file, which IHME terms do not allow us to redistribute) are available at
-https://github.com/maxwellqiu/gbci-forecast [CHECK: make public and add the archived
-Zenodo DOI before submission]. The WHO pipeline runs in about 70 seconds on a laptop CPU.
+https://github.com/maxwellqiu/gbci-forecast and archived at Zenodo,
+doi:10.5281/zenodo.24658676 [CHECK: DOI reserved, not yet published; make the repo public
+and publish the v1.0-preprint archive before submission]. The WHO pipeline runs in about 70 seconds on a laptop CPU.
 
 # Results
 
