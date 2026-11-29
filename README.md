@@ -184,7 +184,7 @@ anti-conservative.
 dataset first) reads whichever datasets have outputs under `outputs/` and writes
 `outputs/cross/`: `T6_ranks.csv` (candidate MASE ranks at each dataset's own horizon, ties
 averaged), `T6b_rank_agreement.csv` (Spearman rho per dataset pair on shared models; NaN with
-fewer than 3), and, when both WHO and GBD assessments exist, `T7_who_vs_gbd.json` (Pearson r,
+fewer than 3), and, when both WHO and GBD assessments exist, `T7b_same_model.csv` (post hoc, below) and `T7_who_vs_gbd.json` (Pearson r,
 Cohen's kappa and share of identical on-track classes for 2040, p >= 0.5) and
 `F7_who_vs_gbd_p.png`. It needs at least two datasets.
 
@@ -199,6 +199,26 @@ all are off track in both: Switzerland and Kazakhstan, on track with WHO data, a
 track with GBD, and GBD has no on-track country, so Cohen's kappa is 0. The two
 assessments use different selected models (WHO: ensemble; GBD: LightGBM without ID), so
 this comparison mixes the effect of the data source with that of the model.
+
+**Same model on both datasets (post hoc, `T7b_same_model.csv`).** This analysis was added
+after the results above were seen and is not part of the rule fixed in advance. Each
+dataset's selected model is applied to both datasets, restricted to the 62 shared
+countries (global models are trained on those 62 only), so within a row only the data
+source differs:
+
+| Model | r (2040 p) | On track WHO / GBD | Kappa | Median 2040 rate / baseline, WHO / GBD |
+|---|---|---|---|---|
+| ensemble (WHO's choice) | 0.44 | 2 / 1 | -0.02 | 0.87 / 0.91 |
+| LightGBM without ID (GBD's choice) | 0.31 | 0 / 0 | 1.00 | 0.89 / 0.88 |
+
+Two things follow. First, the flat GBD projections in the main GBD assessment come from
+pooling: trained on all 201 GBD countries, LightGBM projects a median 2040 rate of 1.06
+times baseline for these 62 countries, against 0.88 when trained on them alone. Rising
+rates elsewhere pull the declining countries' projections toward flat. Second, the
+on-track calls depend on the data source even with the model fixed: with the ensemble,
+Switzerland and Kazakhstan are on track with WHO data and Armenia with GBD data, with no
+country in common. The probabilities agree better with the model fixed (r = 0.44 against
+0.19), but the individual calls are not robust.
 
 ### Pending
 
