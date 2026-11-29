@@ -225,6 +225,11 @@ country in common. The probabilities agree better with the model fixed (r = 0.44
 - Novelty check against the GBD 2023 breast-cancer analysis (Lancet Oncology, 2026): waits
   for the author to read it.
 
+## Licence
+
+The code is released under the MIT licence (`LICENSE`). The data snapshots in `data/raw/`
+keep their own terms (see the Data table above); the GBD file is not redistributed.
+
 ## Reproduce
 
 Requires Python 3.11.
