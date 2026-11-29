@@ -1,47 +1,59 @@
 """Hierarchical Bayesian damped local linear trend model (NumPyro), registered as ``bayes``.
 
 All countries are fitted jointly on the log rate y (design spec §5.1–5.2). For country c
-and year t:
+and year t, with state x = (mu, delta):
 
-    y[c,t]     ~ Normal(mu[c,t], sigma_obs[c])                  (masked where unobserved)
-    mu[c,t]     = mu[c,t-1] + delta[c,t-1] + sigma_level[c] * z1[c,t]
-    delta[c,t]  = beta[c] + phi * (delta[c,t-1] - beta[c]) + sigma_slope[c] * z2[c,t]
-    beta[c]     ~ Normal(m[region(c)], tau_beta),  m[r] ~ Normal(m_global, tau_region)
+    y[c,t]      ~ Normal(mu[c,t], sigma_obs[c])                 (skipped where unobserved)
+    mu[c,t]      = mu[c,t-1] + delta[c,t-1] + Normal(0, sigma_level[c])
+    delta[c,t]   = beta[c] + phi * (delta[c,t-1] - beta[c]) + Normal(0, sigma_slope[c])
+    beta[c]      ~ Normal(m[region(c)], tau_beta),  m[r] ~ Normal(m_global, tau_region)
     log sigma_k[c] ~ Normal(loc_k, scale_k)  for k in {obs, level, slope}
 
 The trend is damped towards the country's own long-run slope beta[c] (not towards 0),
 and beta is partially pooled within region, regions towards the global mean.
 
+Inference
+  * The latent states are marginalised out with a Kalman filter, vectorised over countries
+    and scanned over time (``jax.lax.scan``). The filter is exact for this linear-Gaussian
+    model given the static parameters. Its log marginal likelihood enters through
+    ``numpyro.factor``, so NUTS samples only the static parameters (m_global, tau_region,
+    m, tau_beta, beta, phi, loc_k, scale_k, per-country log sigma_k). The country and
+    region effects and the log-scales are non-centred.
+  * In-sample latent paths (mu, delta) are drawn per posterior draw with a simulation
+    smoother (forward filtering, backward sampling), seeded by ``seed``. All posterior
+    draws are kept (no thinning).
+  * float64 is enabled (``jax_enable_x64``) for the filter's numerical stability; CPU only.
+
 Data handling
-  * Each country uses its own last ``window`` years, counted back from that country's own
-    last year in ``train`` (``window=None``: all years). The countries share one calendar
-    grid spanning the union of their windowed years; y is masked where it is absent,
-    non-finite or listed in ``missing`` (imputed years are unobserved, not data).
-  * A country's latent state starts at its first observed year in the window; grid years
-    before that are not part of its model (stored as NaN in ``BayesFit.mu``/``delta``).
-    After its last year the state keeps evolving unobserved up to the grid's end.
+  * Each country uses its own last ``window`` years, counted back from its own last year
+    in ``train`` (``window=None``: all years). Internally, each country's series sits on a
+    relative time axis aligned to its own last year and left-padded with missing values.
+    y is masked where it is absent, non-finite or listed in ``missing`` (imputed years are
+    unobserved, not data). Masked years skip the update step.
+  * The initial-state prior sits at each country's first observed index. Before that
+    index the state does not propagate; those years are NaN in ``BayesFit.mu``/``delta``.
+  * ``BayesFit.years`` is the calendar grid spanning the union of the windowed years.
+    For a country whose series ends before the grid's end, the grid years after its last
+    year hold forward simulations from its smoothed last state (seeded at fit time).
   * A country's "last year" is its largest ``ds`` in ``train`` (as for every other
     forecaster); forecasts are for the h years after it.
 
-Parameterisation: fully non-centred (every state innovation, country effect and log-scale
-is a standard-normal deviate times a scale); the recursion runs in ``jax.lax.scan``.
-Default float32 on CPU (x64 is not enabled; it was not needed at this scale).
-
 Priors (weakly informative on the log-rate scale: levels 2–3.5, annual changes
--0.03..+0.01, noise sd 0.02–0.1). Initial values, not tuned; per spec §5.3 they may be
-tuned only on the development origins.
+-0.03..+0.01, noise sd 0.02–0.1). These are initial values, not tuned; per spec §5.3 they
+may be tuned only on the development origins.
   * m_global ~ Normal(-0.01, 0.02);  tau_region ~ HalfNormal(0.01);  tau_beta ~ HalfNormal(0.01)
   * phi ~ Beta(8, 2)
   * loc_obs ~ Normal(log 0.04, 0.7),  loc_level ~ Normal(log 0.01, 0.7),
     loc_slope ~ Normal(log 0.002, 0.7);  each scale_k ~ HalfNormal(0.5)
-  * initial state: mu0[c] ~ Normal(first observed y, 0.1);
-    delta0[c] ~ Normal(OLS slope of the first 5 observed points (0 if < 2 points), 0.03)
+  * initial state at the first observed index: mu ~ Normal(first observed y, 0.1),
+    delta ~ Normal(OLS slope of the first 5 observed points (0 if < 2 points), 0.03),
+    independent.
 
 Forecasting (``predict_draws``/``level_draws``): for target years inside the grid the
-posterior latent states are used; beyond the grid each posterior draw is simulated forward
-from its last grid state with numpy (seeded; the path for step k does not depend on how far
-the simulation runs, so different horizons share the same path). Predictive y adds
-Normal(0, sigma_obs) noise.
+smoothed (or fit-time simulated) latent states are used. Beyond the grid, each posterior
+draw is simulated forward from its last grid state with numpy. The simulation is seeded,
+and the path for step k does not depend on how far the simulation runs, so different
+horizons share the same path. Predictive y adds Normal(0, sigma_obs) noise.
 """
 import os
 import warnings
@@ -50,6 +62,10 @@ from dataclasses import dataclass
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
 import jax  # noqa: E402
+
+jax.config.update("jax_platform_name", "cpu")
+jax.config.update("jax_enable_x64", True)
+
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 import numpyro  # noqa: E402
@@ -61,15 +77,15 @@ from numpyro.infer import MCMC, NUTS  # noqa: E402
 from gbci.backtest import FORECAST_COLS  # noqa: E402
 from gbci.config import LEVELS, SEED  # noqa: E402
 
-jax.config.update("jax_platform_name", "cpu")
-
 UNCLASSIFIED = "Unclassified"
 _SIGMA_LOC = {"obs": np.log(0.04), "level": np.log(0.01), "slope": np.log(0.002)}
 _SIGMA_LOC_SD = 0.7
 _SIGMA_SCALE = 0.5
 _MU0_SD = 0.1
 _DELTA0_SD = 0.03
+_P0 = np.diag([_MU0_SD ** 2, _DELTA0_SD ** 2])
 _INIT_POINTS = 5
+_SMOOTH_BATCH = 250
 _COUNTRY_PARAMS = ("beta", "sigma_obs", "sigma_level", "sigma_slope")
 
 
@@ -91,49 +107,152 @@ def _last_years(fit: BayesFit) -> np.ndarray:
     return np.asarray(fit.last_year, dtype=int)
 
 
+# --------------------------------------------------------------------------- data
+
 def _prepare(train, groups, missing, window):
+    """Relative-time arrays: slot L-1 is each country's last year, left-padded."""
     df = train[["unique_id", "ds", "y"]].copy()
     df["unique_id"] = df["unique_id"].astype(str)
     df["ds"] = df["ds"].astype(int)
     last = df.groupby("unique_id")["ds"].max()
     if window is not None:
         df = df[df["ds"] > df["unique_id"].map(last) - int(window)]
+    first = df.groupby("unique_id")["ds"].min()
     ids = sorted(last.index)
-    years = np.arange(int(df["ds"].min()), int(df["ds"].max()) + 1)
-    C, T = len(ids), len(years)
-    y = np.full((C, T), np.nan)
-    ci = df["unique_id"].map({u: i for i, u in enumerate(ids)}).to_numpy()
-    y[ci, df["ds"].to_numpy() - years[0]] = df["y"].to_numpy(float)
+    last_year = np.array([int(last[u]) for u in ids])
+    L = int(max(last[u] - first[u] for u in ids)) + 1
+    offset = last_year - (L - 1)  # calendar year of slot 0, per country
+    years = np.arange(int(first.min()), int(last.max()) + 1)
+    C = len(ids)
+    idx = {u: i for i, u in enumerate(ids)}
+    y = np.full((C, L), np.nan)
+    ci = df["unique_id"].map(idx).to_numpy()
+    y[ci, df["ds"].to_numpy() - offset[ci]] = df["y"].to_numpy(float)
     mask = np.isfinite(y)
     if missing is not None and len(missing):
-        idx = {u: i for i, u in enumerate(ids)}
         for u, d in zip(missing["unique_id"].astype(str), missing["ds"].astype(int)):
-            if u in idx and years[0] <= d <= years[-1]:
-                mask[idx[u], d - years[0]] = False
+            if u in idx and 0 <= d - offset[idx[u]] < L:
+                mask[idx[u], d - offset[idx[u]]] = False
     if not mask.any(axis=1).all():
         empty = [u for u, m in zip(ids, mask.any(axis=1)) if not m]
         raise ValueError(f"no observed years in the window for {empty}")
     start = mask.argmax(axis=1)
-    y0 = np.empty(C)
-    d0 = np.zeros(C)
+    m0 = np.zeros((C, 2))
     for c in range(C):
         t_obs = np.flatnonzero(mask[c])[:_INIT_POINTS]
-        y0[c] = y[c, t_obs[0]]
+        m0[c, 0] = y[c, t_obs[0]]
         if len(t_obs) >= 2:
-            d0[c] = np.polyfit(t_obs.astype(float), y[c, t_obs], 1)[0]
+            m0[c, 1] = np.polyfit(t_obs.astype(float), y[c, t_obs], 1)[0]
     reg = groups.copy()
     reg.index = reg.index.astype(str)
     region_of = [str(reg[u]) if u in reg.index and pd.notna(reg[u]) else UNCLASSIFIED for u in ids]
     regions = sorted(set(region_of))
     region_idx = np.array([regions.index(r) for r in region_of])
-    data = dict(y=np.where(mask, y, 0.0), mask=mask, start=start, y0=y0, d0=d0,
+    data = dict(y=np.where(mask, y, 0.0), mask=mask, start=start, m0=m0,
                 region_idx=region_idx, n_regions=len(regions))
-    last_year = np.array([int(last[u]) for u in ids])
-    return ids, years, region_of, last_year, data
+    return ids, years, region_of, last_year, offset, data
 
 
-def _model(y, mask, start, y0, d0, region_idx, n_regions):
-    C, T = y.shape
+# --------------------------------------------------------------------------- filter
+
+def _system(beta, phi, s_level, s_slope):
+    C = beta.shape[0]
+    F = jnp.zeros((C, 2, 2)).at[:, 0, 0].set(1.0).at[:, 0, 1].set(1.0).at[:, 1, 1].set(phi)
+    cvec = jnp.stack([jnp.zeros(C), beta * (1 - phi)], axis=-1)
+    Q = jnp.zeros((C, 2, 2)).at[:, 0, 0].set(s_level ** 2).at[:, 1, 1].set(s_slope ** 2)
+    return F, cvec, Q
+
+
+def _filter(y, mask, start, m0, P0, beta, phi, s_obs, s_level, s_slope, keep=False):
+    """Kalman filter over relative time. Inputs (C, L) / (C,); P0 (2, 2) or (C, 2, 2).
+
+    Returns per-country log marginal likelihood (C,) and, if ``keep``, time-major
+    predicted/filtered moments (m_p, P_p, m_f, P_f)."""
+    C, L = y.shape
+    F, cvec, Q = _system(beta, phi, s_level, s_slope)
+    P0 = jnp.broadcast_to(P0, (C, 2, 2))
+    var_obs = s_obs ** 2
+
+    def step(carry, inp):
+        m_f, P_f, ll = carry
+        j, yj, mj = inp
+        m_p = jnp.einsum("cij,cj->ci", F, m_f) + cvec
+        P_p = F @ P_f @ jnp.swapaxes(F, 1, 2) + Q
+        reset = j <= start  # initial-state prior at the first observed slot; no propagation before
+        m_p = jnp.where(reset[:, None], m0, m_p)
+        P_p = jnp.where(reset[:, None, None], P0, P_p)
+        S = P_p[:, 0, 0] + var_obs
+        v = yj - m_p[:, 0]
+        K = P_p[:, :, 0] / S[:, None]
+        m_u = m_p + K * v[:, None]
+        P_u = P_p - K[:, :, None] * K[:, None, :] * S[:, None, None]
+        P_u = 0.5 * (P_u + jnp.swapaxes(P_u, 1, 2))
+        ll = ll + jnp.where(mj, -0.5 * (jnp.log(2 * jnp.pi * S) + v ** 2 / S), 0.0)
+        m_f = jnp.where(mj[:, None], m_u, m_p)
+        P_f = jnp.where(mj[:, None, None], P_u, P_p)
+        return (m_f, P_f, ll), ((m_p, P_p, m_f, P_f) if keep else None)
+
+    init = (jnp.asarray(m0, dtype=float), P0, jnp.zeros(C))
+    (_, _, ll), moments = jax.lax.scan(step, init, (jnp.arange(L), y.T, mask.T))
+    return ll, moments
+
+
+def kalman_loglik(y, mask, start, m0, P0, beta, phi, sigma_obs, sigma_level, sigma_slope):
+    """Per-country Kalman log marginal likelihood (numpy in, numpy out)."""
+    a = [jnp.asarray(v) for v in (y, mask, start, m0, P0, beta, phi, sigma_obs, sigma_level,
+                                  sigma_slope)]
+    return np.asarray(_filter(*a)[0])
+
+
+def _mvn2(P, z):
+    """Draw from N(0, P) for (..., 2, 2) P via a clamped 2x2 Cholesky factor."""
+    a = jnp.sqrt(jnp.clip(P[..., 0, 0], 0.0))
+    l10 = jnp.where(a > 0, P[..., 1, 0] / jnp.where(a > 0, a, 1.0), 0.0)
+    b = jnp.sqrt(jnp.clip(P[..., 1, 1] - l10 ** 2, 0.0))
+    return jnp.stack([a * z[..., 0], l10 * z[..., 0] + b * z[..., 1]], axis=-1)
+
+
+def _inv2(P):
+    det = P[..., 0, 0] * P[..., 1, 1] - P[..., 0, 1] * P[..., 1, 0]
+    inv = jnp.stack([jnp.stack([P[..., 1, 1], -P[..., 0, 1]], -1),
+                     jnp.stack([-P[..., 1, 0], P[..., 0, 0]], -1)], -2)
+    return inv / det[..., None, None]
+
+
+def _ffbs_one(key, y, mask, start, m0, beta, phi, s_obs, s_level, s_slope):
+    """One joint draw of the in-sample states given static parameters: (C, L, 2)."""
+    _, (m_p, P_p, m_f, P_f) = _filter(y, mask, start, m0, jnp.asarray(_P0), beta, phi,
+                                      s_obs, s_level, s_slope, keep=True)
+    L, C = m_f.shape[:2]
+    F = _system(beta, phi, s_level, s_slope)[0]
+    z = jax.random.normal(key, (L, C, 2))
+    x_last = m_f[-1] + _mvn2(P_f[-1], z[-1])
+
+    def back(x_next, inp):
+        mfj, Pfj, mpn, Ppn, zj = inp
+        FP = F @ Pfj  # F P_f
+        J = jnp.swapaxes(FP, 1, 2) @ _inv2(Ppn)  # P_f F' P_pred^{-1}
+        mean = mfj + jnp.einsum("cij,cj->ci", J, x_next - mpn)
+        cov = Pfj - J @ FP
+        cov = 0.5 * (cov + jnp.swapaxes(cov, 1, 2))
+        x = mean + _mvn2(cov, zj)
+        return x, x
+
+    _, xs = jax.lax.scan(back, x_last, (m_f[:-1], P_f[:-1], m_p[1:], P_p[1:], z[:-1]),
+                         reverse=True)
+    xs = jnp.concatenate([xs, x_last[None]], axis=0)
+    valid = jnp.arange(L)[:, None] >= start[None, :]
+    xs = jnp.where(valid[..., None], xs, jnp.nan)
+    return jnp.swapaxes(xs, 0, 1)
+
+
+_ffbs = jax.jit(jax.vmap(_ffbs_one, in_axes=(0, None, None, None, None, 0, 0, 0, 0, 0)))
+
+
+# --------------------------------------------------------------------------- model
+
+def _model(y, mask, start, m0, region_idx, n_regions):
+    C = y.shape[0]
     m_global = numpyro.sample("m_global", dist.Normal(-0.01, 0.02))
     tau_region = numpyro.sample("tau_region", dist.HalfNormal(0.01))
     z_m = numpyro.sample("z_m", dist.Normal(0, 1).expand([n_regions]).to_event(1))
@@ -148,28 +267,58 @@ def _model(y, mask, start, y0, d0, region_idx, n_regions):
         sk = numpyro.sample(f"scale_{k}", dist.HalfNormal(_SIGMA_SCALE))
         zk = numpyro.sample(f"z_{k}", dist.Normal(0, 1).expand([C]).to_event(1))
         sig[k] = numpyro.deterministic(f"sigma_{k}", jnp.exp(lk + sk * zk))
-    z0 = numpyro.sample("z0", dist.Normal(0, 1).expand([2, C]).to_event(2))
-    mu0 = y0 + _MU0_SD * z0[0]
-    dl0 = d0 + _DELTA0_SD * z0[1]
-    z = numpyro.sample("z", dist.Normal(0, 1).expand([T, 2, C]).to_event(3))
-
-    def step(carry, inp):
-        mu_prev, d_prev = carry
-        t, zt = inp
-        mu_t = mu_prev + d_prev + sig["level"] * zt[0]
-        d_t = beta + phi * (d_prev - beta) + sig["slope"] * zt[1]
-        before = t <= start
-        mu_t = jnp.where(before, mu0, mu_t)
-        d_t = jnp.where(before, dl0, d_t)
-        return (mu_t, d_t), (mu_t, d_t)
-
-    _, (mus, dls) = jax.lax.scan(step, (mu0, dl0), (jnp.arange(T), z))
-    mu = numpyro.deterministic("mu", mus.T)
-    numpyro.deterministic("delta", dls.T)
-    numpyro.sample("y", dist.Normal(mu, sig["obs"][:, None]).mask(mask), obs=y)
+    ll, _ = _filter(y, mask, start, m0, jnp.asarray(_P0), beta, phi,
+                    sig["obs"], sig["level"], sig["slope"])
+    numpyro.factor("kalman", ll.sum())
 
 
-def _diagnostics(grouped, n_div, num_chains, ids, regions, last_idx):
+# --------------------------------------------------------------------------- fit
+
+def _step(mu, d, beta, phi, sl, ss, z):
+    return mu + d + sl * z[0], beta + phi * (d - beta) + ss * z[1]
+
+
+def _smooth(params, data, seed):
+    """Simulation-smoother draws on the relative grid: (S, C, L, 2)."""
+    S = params["phi"].shape[0]
+    keys = jax.random.split(jax.random.fold_in(jax.random.PRNGKey(seed), 1), S)
+    static = [jnp.asarray(data[k]) for k in ("y", "mask", "start", "m0")]
+    out = []
+    for i in range(0, S, _SMOOTH_BATCH):
+        sl = slice(i, i + _SMOOTH_BATCH)
+        out.append(np.asarray(_ffbs(keys[sl], *static, *(jnp.asarray(params[k][sl]) for k in
+                                    ("beta", "phi", "sigma_obs", "sigma_level", "sigma_slope")))))
+    return np.concatenate(out, axis=0)
+
+
+def _to_calendar(states, params, years, offset, last_year, seed):
+    """Map relative-grid states to the calendar grid; simulate grid years after each
+    country's last year from its smoothed last state."""
+    S, C, L, _ = states.shape
+    T = len(years)
+    mu = np.full((S, C, T), np.nan)
+    delta = np.full((S, C, T), np.nan)
+    for c in range(C):
+        yrs = offset[c] + np.arange(L)
+        sel = yrs >= years[0]
+        t = yrs[sel] - years[0]
+        mu[:, c, t] = states[:, c, sel, 0]
+        delta[:, c, t] = states[:, c, sel, 1]
+    gap = int(years[-1]) - last_year  # grid years after each country's last year
+    if gap.max() > 0:
+        rng = np.random.default_rng([seed, 2])
+        m, d = states[:, :, -1, 0].copy(), states[:, :, -1, 1].copy()
+        beta, phi = params["beta"], params["phi"][:, None]
+        for k in range(1, int(gap.max()) + 1):
+            m, d = _step(m, d, beta, phi, params["sigma_level"], params["sigma_slope"],
+                         rng.standard_normal((2, S, C)))
+            for c in np.flatnonzero(gap >= k):
+                t = last_year[c] + k - years[0]
+                mu[:, c, t], delta[:, c, t] = m[:, c], d[:, c]
+    return mu, delta
+
+
+def _diagnostics(grouped, mu_last, n_div, num_chains, ids, regions):
     sites = {"m_global": None, "tau_region": None, "tau_beta": None, "phi": None}
     for k in _SIGMA_LOC:
         sites[f"loc_{k}"] = None
@@ -178,8 +327,7 @@ def _diagnostics(grouped, n_div, num_chains, ids, regions, last_idx):
     for k in _COUNTRY_PARAMS:
         sites[k] = ids
     draws = {k: np.asarray(grouped[k]) for k in sites}
-    mu = np.asarray(grouped["mu"])
-    draws["mu_last"] = mu[:, :, np.arange(len(ids)), last_idx]
+    draws["mu_last"] = mu_last
     sites["mu_last"] = ids
     stats = summary(draws, group_by_chain=True)
     rows = []
@@ -195,34 +343,34 @@ def _diagnostics(grouped, n_div, num_chains, ids, regions, last_idx):
 def fit_bayes(train: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame | None = None,
               window: int | None = 30, num_warmup=500, num_samples=500, num_chains=4,
               seed=SEED, rhat_max=1.01) -> BayesFit:
-    ids, years, region_of, last_year, data = _prepare(train, groups, missing, window)
+    ids, years, region_of, last_year, offset, data = _prepare(train, groups, missing, window)
     mcmc = MCMC(NUTS(_model), num_warmup=num_warmup, num_samples=num_samples,
                 num_chains=num_chains, chain_method="sequential", progress_bar=False)
     mcmc.run(jax.random.PRNGKey(seed), **{k: (jnp.asarray(v) if isinstance(v, np.ndarray) else v)
                                           for k, v in data.items()}, extra_fields=("diverging",))
     grouped = mcmc.get_samples(group_by_chain=True)
     n_div = int(np.asarray(mcmc.get_extra_fields()["diverging"]).sum())
+    flat = {k: np.asarray(v, dtype=float).reshape((-1,) + v.shape[2:]) for k, v in grouped.items()}
+    keep = ("m_global", "tau_region", "tau_beta", "phi", "m", *_COUNTRY_PARAMS,
+            *(f"{p}_{k}" for k in _SIGMA_LOC for p in ("loc", "scale")))
+    params = {k: flat[k] for k in keep}
+    states = _smooth(params, data, seed)
+    mu, delta = _to_calendar(states, params, years, offset, last_year, seed)
+    mu_last = states[:, :, -1, 0].reshape(num_chains, num_samples, len(ids))
     regions = sorted(set(region_of))
-    last_idx = np.minimum(last_year, years[-1]) - years[0]
-    diag = _diagnostics(grouped, n_div, num_chains, ids, regions, last_idx)
+    diag = _diagnostics(grouped, mu_last, n_div, num_chains, ids, regions)
     bad = diag[diag.rhat > rhat_max]
     if len(bad) or n_div:
         warnings.warn(f"bayes: {n_div} divergent transitions; {len(bad)} parameters with "
                       f"R-hat > {rhat_max}" + (f" (max {bad.rhat.max():.3f} at "
                                                 f"{bad.loc[bad.rhat.idxmax(), 'param']})"
                                                 if len(bad) else ""), stacklevel=2)
-    flat = {k: np.asarray(v, dtype=float).reshape((-1,) + v.shape[2:]) for k, v in grouped.items()}
-    mu, delta = flat.pop("mu"), flat.pop("delta")
-    before = np.arange(len(years))[None, :] < data["start"][:, None]
-    mu[:, before] = np.nan
-    delta[:, before] = np.nan
-    keep = ("m_global", "tau_region", "tau_beta", "phi", "m", *_COUNTRY_PARAMS,
-            *(f"{p}_{k}" for k in _SIGMA_LOC for p in ("loc", "scale")))
-    params = {k: flat[k] for k in keep}
     params["region_idx"] = data["region_idx"]
     return BayesFit(ids=ids, years=years, mu=mu, delta=delta, params=params, diagnostics=diag,
                     last_year=last_year, regions=region_of)
 
+
+# --------------------------------------------------------------------------- predict
 
 def _simulate(fit: BayesFit, steps: int, seed: int) -> np.ndarray:
     """Latent level for the ``steps`` years after the grid's end: (steps, S, C)."""
@@ -232,8 +380,7 @@ def _simulate(fit: BayesFit, steps: int, seed: int) -> np.ndarray:
     sl, ss = fit.params["sigma_level"], fit.params["sigma_slope"]
     out = np.empty((steps,) + mu.shape)
     for k in range(steps):
-        z = rng.standard_normal((2,) + mu.shape)
-        mu, d = mu + d + sl * z[0], beta + phi * (d - beta) + ss * z[1]
+        mu, d = _step(mu, d, beta, phi, sl, ss, rng.standard_normal((2,) + mu.shape))
         out[k] = mu
     return out
 

@@ -178,3 +178,40 @@ def test_bayes_diagnostics(rich):
     for k in ("beta", "phi", "sigma_obs", "sigma_level", "sigma_slope", "m"):
         assert k in fit.params
     assert fit.params["beta"].shape == (fit.mu.shape[0], len(fit.ids))
+
+
+def test_kalman_loglik_matches_dense():
+    """Kalman marginal log-likelihood == brute-force MVN density of the observed y.
+
+    1 country, 7 slots: slot 0 is left padding, slots 1..6 are 6 years with slot 3 masked;
+    the initial-state prior sits at the first observed slot (1)."""
+    from scipy.stats import multivariate_normal
+    from gbci.models.bayes import kalman_loglik
+    y = np.array([0.0, 3.00, 2.97, 0.0, 2.93, 2.92, 2.88])
+    mask = np.array([False, True, True, False, True, True, True])
+    start, L = 1, len(y)
+    m0 = np.array([3.01, -0.015])
+    P0 = np.diag([0.1 ** 2, 0.03 ** 2])
+    beta, phi, so, sl, ss = -0.02, 0.7, 0.03, 0.01, 0.004
+    F = np.array([[1.0, 1.0], [0.0, phi]])
+    c = np.array([0.0, beta * (1 - phi)])
+    # x_t = mean_t + A_t @ u, u = (u0[2], w_{start+1..L-1}[2 each]) standard normal
+    n_u = 2 + 2 * (L - 1 - start)
+    mean, A = m0.copy(), np.zeros((2, n_u))
+    A[:, :2] = np.linalg.cholesky(P0)
+    means, As = {start: mean}, {start: A}
+    for t in range(start + 1, L):
+        mean = F @ mean + c
+        A = F @ A
+        k = 2 + 2 * (t - start - 1)
+        A[:, k:k + 2] += np.diag([sl, ss])
+        means[t], As[t] = mean, A
+    obs = [t for t in range(L) if mask[t]]
+    mu_y = np.array([means[t][0] for t in obs])
+    B = np.array([As[t][0] for t in obs])
+    cov = B @ B.T + so ** 2 * np.eye(len(obs))
+    dense = multivariate_normal(mu_y, cov).logpdf(y[obs])
+    ll = kalman_loglik(y[None], mask[None], np.array([start]), m0[None], P0, np.array([beta]),
+                       phi, np.array([so]), np.array([sl]), np.array([ss]))
+    assert ll.shape == (1,)
+    np.testing.assert_allclose(ll[0], dense, rtol=1e-10, atol=1e-10)
