@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from gbci.config import (
-    ANNUAL_REDUCTION, BASELINE_YEAR, BAYES, CHECKPOINTS, PROFILES, DatasetProfile,
+    ANNUAL_REDUCTION, BASELINE_YEAR, CHECKPOINTS, PROFILES, DatasetProfile, bayes_settings,
 )
 from gbci.crossval import CLASS_THRESHOLD, assessment_agreement
 from gbci.evaluate import read_selection
@@ -74,15 +74,23 @@ def assess(long_df: pd.DataFrame, model_name: str, end_year: int = 2040,
 def assess_bayes(long_df: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame | None = None,
                  end_year: int = 2040, checkpoints=CHECKPOINTS,
                  profile: DatasetProfile = PROFILES["who"],
-                 bayes_kwargs: dict | None = None) -> pd.DataFrame:
+                 bayes_kwargs: dict | None = None, diagnostics: list | None = None,
+                 analysis: str | None = None) -> pd.DataFrame:
     """Draw-based assessment from one Bayesian fit: per posterior draw the 2020 latent level
-    sets the threshold, and p_on_track is the share of draws of y at the checkpoint below it."""
+    sets the threshold, and p_on_track is the share of draws of y at the checkpoint below it.
+
+    ``bayes_kwargs`` defaults to ``config.bayes_settings()``. Given a ``diagnostics`` list, the
+    fit's diagnostics are appended to it with an ``analysis`` column (``analysis`` or
+    "bayes"); the dataset and ``analysis`` also name the fit in convergence warnings."""
     from gbci.models.bayes import fit_bayes, level_draws, predict_draws
     if end_year < max(checkpoints):
         raise ValueError("end_year must be >= the last checkpoint")
-    kw = dict(BAYES if bayes_kwargs is None else bayes_kwargs)
+    kw = dict(bayes_settings() if bayes_kwargs is None else bayes_kwargs)
     seed = kw.get("seed", 42)
-    fit = fit_bayes(long_df, groups, missing, **kw)
+    name = analysis or "bayes"
+    fit = fit_bayes(long_df, groups, missing, label=f"{profile.name} {name}", **kw)
+    if diagnostics is not None:
+        diagnostics.append(fit.diagnostics.assign(analysis=name))
     last = long_df.groupby("unique_id").ds.max().reindex(fit.ids).to_numpy()
     h = int(end_year - last.min())
     if h < 1:
@@ -112,12 +120,15 @@ def assess_bayes(long_df: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame
 
 def assess_model(long_df: pd.DataFrame, model_name: str, profile: DatasetProfile = PROFILES["who"],
                  groups: pd.Series | None = None, missing: pd.DataFrame | None = None,
-                 end_year: int = 2040, bayes_kwargs: dict | None = None) -> pd.DataFrame:
+                 end_year: int = 2040, bayes_kwargs: dict | None = None,
+                 diagnostics: list | None = None, analysis: str | None = None) -> pd.DataFrame:
+    """``assess_bayes`` for "bayes" (``diagnostics``/``analysis`` as there), else ``assess``."""
     if model_name == "bayes":
         if groups is None:
             raise ValueError("the bayes model needs groups")
         return assess_bayes(long_df, groups, missing, end_year=end_year, profile=profile,
-                            bayes_kwargs=bayes_kwargs)
+                            bayes_kwargs=bayes_kwargs, diagnostics=diagnostics,
+                            analysis=analysis)
     return assess(long_df, model_name, end_year=end_year, profile=profile)
 
 
@@ -148,32 +159,33 @@ def run_assessments(long_df: pd.DataFrame, selection_path,
                     nofill_df: pd.DataFrame | None = None,
                     imputations: pd.DataFrame | None = None,
                     main_model: str | None = None, groups: pd.Series | None = None,
-                    bayes_kwargs: dict | None = None) -> dict[str, pd.DataFrame]:
+                    bayes_kwargs: dict | None = None,
+                    diagnostics: list | None = None) -> dict[str, pd.DataFrame]:
     """Main assessment (selected model) and sensitivity analyses, all without re-selection:
     second_best (the runner-up model), pre2020 (fit on data up to 2019 only), covid_interp
     (2020-21 replaced by interpolation between 2019 and 2022) and, given ``nofill_df``
     (the dataset reloaded without gap filling), nofill.
 
     ``main_model`` overrides the model used for main, pre2020, covid_interp and nofill; the
-    pre-registered best model's main assessment is then kept as ``preregistered``."""
+    pre-registered best model's main assessment is then kept as ``preregistered``. Bayesian
+    fits append their diagnostics to ``diagnostics`` (if given), labelled by analysis."""
     best, second = read_selection(selection_path)
     if main_model is None or main_model == best:
         return _run_plain(long_df, best, second, profile, nofill_df, imputations)
 
-    def run(df, missing):
-        return assess_model(df, main_model, profile, groups, missing, bayes_kwargs=bayes_kwargs)
+    def run(df, missing, analysis, model=main_model):
+        return assess_model(df, model, profile, groups, missing, bayes_kwargs=bayes_kwargs,
+                            diagnostics=diagnostics, analysis=analysis)
 
     res = {
-        "main": run(long_df, imputations),
-        "second_best": assess_model(long_df, second, profile, groups, imputations,
-                                    bayes_kwargs=bayes_kwargs),
-        "pre2020": run(long_df[long_df.ds <= BASELINE_YEAR - 1], imputations),
-        "covid_interp": run(covid_interp(long_df, imputations), imputations),
-        "preregistered": assess_model(long_df, best, profile, groups, imputations,
-                                      bayes_kwargs=bayes_kwargs),
+        "main": run(long_df, imputations, "main"),
+        "second_best": run(long_df, imputations, "second_best", second),
+        "pre2020": run(long_df[long_df.ds <= BASELINE_YEAR - 1], imputations, "pre2020"),
+        "covid_interp": run(covid_interp(long_df, imputations), imputations, "covid_interp"),
+        "preregistered": run(long_df, imputations, "preregistered", best),
     }
     if nofill_df is not None:
-        res["nofill"] = run(nofill_df, None)
+        res["nofill"] = run(nofill_df, None, "nofill")
     return res
 
 

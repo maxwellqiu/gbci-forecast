@@ -209,3 +209,289 @@ def test_t2_includes_hybrid_when_backtested(tmp_path, synthetic_long):
     assert "hybrid" not in (sel["best"], sel["second"])
     t2 = pd.read_csv(d / "tables" / "T2_dm.csv")
     assert "hybrid" in set(t2.model) and "hybrid" not in set(t2.reference)
+
+
+# ---------------------------------------------------------------- bayes integration (Task 6)
+
+import shutil
+import subprocess
+import sys
+
+from gbci.config import DEV_ORIGINS, PROFILES
+
+GROUPS = pd.DataFrame({"code": ["AAA", "BBB", "CCC", "DDD"], "region": ["R1", "R1", "R2", "R2"],
+                       "income": ["High income"] * 4})
+
+
+def _seed_dir(root, dataset, long_df, nofill=False):
+    d = root / dataset
+    d.mkdir(parents=True)
+    long_df.to_csv(d / "clean_long.csv", index=False)
+    GROUPS.to_csv(d / "groups.csv", index=False)
+    if nofill:
+        long_df[long_df.unique_id != "CCC"].to_csv(d / "clean_long_nofill.csv", index=False)
+    return d
+
+
+def _stages(root, dataset, models, stages=STAGES):
+    for stage in stages:
+        main([stage, "--dataset", dataset, "--out", str(root), "--models", models])
+
+
+def _set_main_model(d, model):
+    p = d / "selection.json"
+    sel = json.loads(p.read_text())
+    sel["main_model"] = model
+    p.write_text(json.dumps(sel, indent=2))
+
+
+@pytest.fixture(scope="module")
+def bayes_runs(tmp_path_factory, synthetic_long_module):
+    """who run with bayes (``a``), the same run without bayes (``b``), and ``c`` = ``a`` with
+    the takeover forced (selection main_model = bayes) before the project stage."""
+    long_df = synthetic_long_module
+    root = tmp_path_factory.mktemp("bayes_runs")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("GBCI_BAYES_FAST", "1")
+        mp.setenv("GBCI_ALLOW_UNFROZEN", "1")
+        ra, rb, rc = root / "a", root / "b", root / "c"
+        a = _seed_dir(ra, "who", long_df, nofill=True)
+        b = _seed_dir(rb, "who", long_df, nofill=True)
+        _stages(ra, "who", "naive,drift,bayes", ["backtest", "evaluate"])
+        shutil.copytree(ra, rc)
+        c = rc / "who"
+        _set_main_model(a, json.loads((a / "selection.json").read_text())["best"])
+        _set_main_model(c, "bayes")
+        _stages(ra, "who", "naive,drift,bayes", ["project", "report"])
+        _stages(rc, "who", "naive,drift,bayes", ["project", "report"])
+        _stages(rb, "who", "naive,drift")
+    return dict(a=a, b=b, c=c, root=root)
+
+
+def test_pipeline_smoke_with_bayes(bayes_runs):
+    d = bayes_runs["a"]
+    bt = pd.read_csv(d / "backtest_h10.csv")
+    assert "bayes" in set(bt.model) and set(bt[bt.model == "bayes"].origin) == set(PROFILES["who"].origins)
+    if (d / "backtest_h15.csv").exists():
+        assert "bayes" not in set(pd.read_csv(d / "backtest_h15.csv").model)
+    probs = pd.read_csv(d / "retro_probs.csv")
+    assert {"naive", "drift", "bayes"} <= set(probs.model) and probs.p.between(0, 1).all()
+    diag = pd.read_csv(d / "bayes_diagnostics.csv")
+    assert {"param", "rhat", "ess", "n_divergent", "origin"} <= set(diag.columns)
+    assert set(diag.origin) == set(PROFILES["who"].origins)
+    t = d / "tables"
+    t1b = pd.read_csv(t / "T1b_scores_with_bayes.csv")
+    assert set(t1b.model) == {"naive", "drift", "bayes"} and sorted(t1b.h.unique()) == [1, 5, 10]
+    t2b = pd.read_csv(t / "T2b_dm_bayes.csv")
+    assert (t2b.model == "bayes").all() and sorted(t2b.h.unique()) == [1, 5, 10]
+    assert set(t2b.loss) == {"squared", "absolute"} and "p_t_holm" in t2b.columns
+    assert "bayes" not in set(pd.read_csv(t / "T2_dm.csv").model)
+    t9 = pd.read_csv(t / "T9_retro_scores.csv")
+    assert set(t9.split) == {"dev", "test", "all"} and {"naive", "drift", "bayes"} <= set(t9.model)
+    t9b = pd.read_csv(t / "T9b_retro_calibration.csv")
+    assert {"model", "bin", "n", "mean_p", "frac_pos"} <= set(t9b.columns)
+    sel = json.loads((d / "selection.json").read_text())
+    tk = sel["takeover"]
+    assert sel["proposed"] == "bayes" and tk["reference"] == sel["best"]
+    assert tk["origins"] == [2008, 2010, 2012]
+    assert {"pass_mase", "pass_cov", "pass_brier", "takeover"} <= set(tk)
+    t3b = pd.read_csv(t / "T3_assessment_bayes.csv")
+    assert set(t3b.model) == {"bayes"} and set(t3b.year) == {2030, 2040}
+    agree = pd.read_csv(t / "T3b_sensitivity_agreement.csv")
+    assert "bayes" in set(agree.analysis)
+    t8 = pd.read_csv(t / "T8_required_decline.csv", dtype={"unique_id": str})
+    assert set(t8.unique_id) == {"AAA", "BBB", "CCC", "DDD"}
+    pd_diag = pd.read_csv(d / "bayes_diagnostics_project.csv")
+    assert set(pd_diag.analysis) == {"bayes"}
+    proj = pd.read_csv(d / "projection_main.csv")
+    assert set(proj.model) == {sel["best"]}
+    for f in ("F8_required_vs_recent.png", "F9_retro_calibration.png"):
+        assert (d / "figures" / f).exists(), f
+
+
+def test_t1_unchanged_when_bayes_present(bayes_runs):
+    a, b = bayes_runs["a"], bayes_runs["b"]
+    for f in ("tables/T1_scores.csv", "tables/T2_dm.csv", "tables/scores_by_h.csv",
+              "tables/T3_assessment_main.csv", "projection_main.csv"):
+        pd.testing.assert_frame_equal(pd.read_csv(a / f), pd.read_csv(b / f), check_exact=True)
+    bta = pd.read_csv(a / "backtest_h10.csv")
+    pd.testing.assert_frame_equal(bta[bta.model != "bayes"].reset_index(drop=True),
+                                  pd.read_csv(b / "backtest_h10.csv"), check_exact=True)
+    sa, sb = (json.loads((x / "selection.json").read_text()) for x in (a, b))
+    assert (sa["best"], sa["second"], sa["scores"]) == (sb["best"], sb["second"], sb["scores"])
+    assert not {"takeover", "proposed", "main_model"} & set(sb)  # no bayes -> no takeover keys
+    ag_a = pd.read_csv(a / "tables" / "T3b_sensitivity_agreement.csv")
+    ag_b = pd.read_csv(b / "tables" / "T3b_sensitivity_agreement.csv")
+    pd.testing.assert_frame_equal(ag_a[ag_a.analysis != "bayes"].reset_index(drop=True), ag_b)
+    assert not (b / "bayes_diagnostics.csv").exists()
+    assert not (b / "tables" / "T3_assessment_bayes.csv").exists()
+    # the reproduction check agrees: b plays the old archive, a the new run
+    r = subprocess.run([sys.executable, str(REPO / "scripts" / "check_reproduction.py"),
+                        str(bayes_runs["root"] / "b"), str(bayes_runs["root"] / "a")],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_project_with_bayes_as_main_model(bayes_runs):
+    c, a = bayes_runs["c"], bayes_runs["a"]
+    t = c / "tables"
+    sel = json.loads((c / "selection.json").read_text())
+    for name in ("main", "pre2020", "covid_interp", "nofill"):
+        assert set(pd.read_csv(t / f"T3_assessment_{name}.csv").model) == {"bayes"}, name
+    assert set(pd.read_csv(t / "T3_assessment_preregistered.csv").model) == {sel["best"]}
+    assert set(pd.read_csv(t / "T3_assessment_second_best.csv").model) == {sel["second"]}
+    assert not (t / "T3_assessment_bayes.csv").exists()
+    agree = pd.read_csv(t / "T3b_sensitivity_agreement.csv")
+    assert "preregistered" in set(agree.analysis) and "bayes" not in set(agree.analysis)
+    assert set(pd.read_csv(c / "projection_main.csv").model) == {"bayes"}
+    t8c = pd.read_csv(t / "T8_required_decline.csv")
+    t8a = pd.read_csv(a / "tables" / "T8_required_decline.csv")
+    assert list(t8c.columns) == list(t8a.columns) and len(t8c) == len(t8a)
+    diag = pd.read_csv(c / "bayes_diagnostics_project.csv")
+    assert set(diag.analysis) == {"main", "pre2020", "covid_interp", "nofill"}
+
+
+def test_unfrozen_guard(tmp_path, synthetic_long, monkeypatch, capsys):
+    import gbci.pipeline as P
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)
+    d = _seed_dir(tmp_path, "who", synthetic_long)
+    with pytest.raises(SystemExit) as e:
+        main(["backtest", "--out", str(tmp_path), "--models", "naive,bayes"])
+    assert e.value.code != 0
+    assert "bayes-frozen" in capsys.readouterr().err
+    assert not (d / "backtest_h10.csv").exists()  # refused before any model ran
+
+
+def test_is_frozen_checks_git_ancestry():
+    from gbci.pipeline import _is_frozen
+    assert not _is_frozen("no-such-tag-for-gbci-tests")
+    assert _is_frozen("HEAD")
+
+
+def test_bayes_dev_origins(tmp_path, synthetic_long, monkeypatch):
+    import gbci.pipeline as P
+    monkeypatch.setenv("GBCI_BAYES_FAST", "1")
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)  # dev needs no tag
+    d = _seed_dir(tmp_path, "who", synthetic_long)
+    main(["backtest", "--out", str(tmp_path), "--bayes-origins", "dev"])  # all models requested
+    dev = d / "bayes_dev"
+    bt = pd.read_csv(dev / "backtest_h10.csv")
+    assert set(bt.model) == {"bayes"} and set(bt.origin) == set(DEV_ORIGINS)
+    assert set(pd.read_csv(dev / "retro_probs.csv").origin) <= set(DEV_ORIGINS)
+    assert set(pd.read_csv(dev / "bayes_diagnostics.csv").origin) == set(DEV_ORIGINS)
+    assert not (d / "backtest_h10.csv").exists() and not (d / "backtest_h15.csv").exists()
+
+
+def test_bayes_dev_origins_only_for_backtest(tmp_path, synthetic_long, capsys):
+    _seed_dir(tmp_path, "who", synthetic_long)
+    with pytest.raises(SystemExit) as e:
+        main(["evaluate", "--out", str(tmp_path), "--bayes-origins", "dev"])
+    assert e.value.code != 0 and "--bayes-origins dev" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["backtest", "--out", str(tmp_path), "--bayes-origins", "dev", "--models", "naive"])
+    with pytest.raises(SystemExit):
+        main(["backtest", "--dataset", "gbd", "--out", str(tmp_path), "--bayes-origins", "dev"])
+    assert "WHO origins" in capsys.readouterr().err
+
+
+def test_eurostat_with_bayes_skips_retro(tmp_path, synthetic_long, monkeypatch, capsys):
+    monkeypatch.setenv("GBCI_BAYES_FAST", "1")
+    monkeypatch.setenv("GBCI_ALLOW_UNFROZEN", "1")
+    d = _seed_dir(tmp_path, "eurostat", synthetic_long)
+    _stages(tmp_path, "eurostat", "naive,drift,bayes", ["backtest", "evaluate"])
+    assert "bayes" in set(pd.read_csv(d / "backtest_h3.csv").model)
+    assert (d / "bayes_diagnostics.csv").exists()
+    assert not (d / "retro_probs.csv").exists()
+    assert not (d / "tables" / "T9_retro_scores.csv").exists()
+    assert "bayes" in set(pd.read_csv(d / "tables" / "T1b_scores_with_bayes.csv").model)
+    sel = json.loads((d / "selection.json").read_text())
+    assert not {"takeover", "proposed", "main_model"} & set(sel)  # takeover is who-only
+    assert "retro" in capsys.readouterr().out.lower()
+
+
+def test_model_set_includes_bayes():
+    from gbci.pipeline import model_set
+    assert "bayes" in model_set(PROFILES["who"])
+    eu = model_set(PROFILES["eurostat"])
+    assert "bayes" in eu and not {"hybrid", "mlp"} & set(eu)
+    assert model_set(PROFILES["who"], ["naive", "drift"]) == ("naive", "drift")
+
+
+def test_retro_splits():
+    from gbci.pipeline import retro_splits
+    assert retro_splits(PROFILES["who"]) == {"dev": (2004, 2006), "test": (2008, 2010, 2012),
+                                             "all": PROFILES["who"].origins}
+    assert retro_splits(PROFILES["gbd"]) == {"all": PROFILES["gbd"].origins}
+    assert retro_splits(PROFILES["eurostat"]) is None
+
+
+# ---------------------------------------------------------------- reproduction check
+
+def _repro_dir(root):
+    d = root / "who"
+    (d / "tables").mkdir(parents=True)
+    rows = []
+    for m in ("naive", "mlp", "bayes"):
+        for h in (1, 2):
+            rows.append(dict(unique_id="AAA", origin=2004, ds=2004 + h, h=h, model=m,
+                             y_hat=1.0 + h, lo80=0.5, hi80=2.5, lo95=0.0, hi95=3.0, y=1.5))
+    pd.DataFrame(rows).to_csv(d / "backtest_h10.csv", index=False)
+    pd.DataFrame([dict(model="naive", h=1, mae=0.1, rmse=0.2, smape=1.0, mase=0.9, cov80=0.8,
+                       cov95=0.9, n=3)]).to_csv(d / "tables" / "T1_scores.csv", index=False)
+    pd.DataFrame([dict(h=1, model="mlp", reference="naive", loss="squared",
+                       mean_loss_diff_model_minus_ref=0.1, t=1.0, p_t=0.3, p_t_holm=0.6,
+                       p_wilcoxon=0.4, n_countries=3)]).to_csv(d / "tables" / "T2_dm.csv",
+                                                               index=False)
+    (d / "selection.json").write_text(json.dumps({"best": "naive", "second": "mlp", "h": 10}))
+    return d
+
+
+def _repro(old, new):
+    r = subprocess.run([sys.executable, str(REPO / "scripts" / "check_reproduction.py"),
+                        str(old), str(new)], capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+def _edit_csv(path, mask_fn, col, delta):
+    df = pd.read_csv(path)
+    df.loc[mask_fn(df), col] += delta
+    df.to_csv(path, index=False)
+
+
+def test_check_reproduction_detects_change(tmp_path):
+    _repro_dir(tmp_path / "old")
+    new = _repro_dir(tmp_path / "new")
+    assert _repro(tmp_path / "old", tmp_path / "new")[0] == 0
+    _edit_csv(new / "backtest_h10.csv", lambda d: (d.model == "naive") & (d.h == 2), "y_hat", 1e-6)
+    code, out = _repro(tmp_path / "old", tmp_path / "new")
+    assert code == 1 and "naive" in out and "y_hat" in out
+
+
+def test_check_reproduction_tolerances_and_bayes_rows(tmp_path):
+    _repro_dir(tmp_path / "old")
+    new = _repro_dir(tmp_path / "new")
+    _edit_csv(new / "backtest_h10.csv", lambda d: d.model == "mlp", "y_hat", 5e-7)  # within 1e-6
+    _edit_csv(new / "backtest_h10.csv", lambda d: d.model == "bayes", "y_hat", 1.0)  # ignored
+    _edit_csv(new / "tables" / "T2_dm.csv", lambda d: d.model == "mlp", "p_t", 5e-7)
+    assert _repro(tmp_path / "old", tmp_path / "new")[0] == 0
+    _edit_csv(new / "tables" / "T1_scores.csv", lambda d: d.model == "naive", "mase", 1e-8)
+    assert _repro(tmp_path / "old", tmp_path / "new")[0] == 1
+
+
+def test_check_reproduction_selection_and_missing_files(tmp_path):
+    _repro_dir(tmp_path / "old")
+    new = _repro_dir(tmp_path / "new")
+    (new / "selection.json").write_text(json.dumps({"best": "mlp", "second": "naive", "h": 10}))
+    code, out = _repro(tmp_path / "old", tmp_path / "new")
+    assert code == 1 and "best" in out
+    _repro_dir(tmp_path / "new2")
+    (tmp_path / "new2" / "who" / "tables" / "T2_dm.csv").unlink()
+    assert _repro(tmp_path / "old", tmp_path / "new2")[0] == 1
+    # a dropped non-bayes row counts as a difference
+    _repro_dir(tmp_path / "new3")
+    p = tmp_path / "new3" / "who" / "backtest_h10.csv"
+    df = pd.read_csv(p)
+    df[~((df.model == "naive") & (df.h == 1))].to_csv(p, index=False)
+    assert _repro(tmp_path / "old", tmp_path / "new3")[0] == 1

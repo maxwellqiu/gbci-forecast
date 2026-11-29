@@ -106,20 +106,22 @@ PROB_COLS = ["unique_id", "origin", "model", "p"]
 
 def run_backtest_bayes(long_df: pd.DataFrame, groups: pd.Series, origins=ORIGINS,
                        horizon: int = HORIZON, min_train: int = MIN_TRAIN,
-                       imputations: pd.DataFrame | None = None, bayes_kwargs: dict | None = None):
+                       imputations: pd.DataFrame | None = None, bayes_kwargs: dict | None = None,
+                       label: str | None = None):
     """Backtest the hierarchical Bayesian model on the folds ``run_backtest`` uses.
 
     One fit per fold; imputed training years are masked (``missing``). Returns
     (rows in FC_COLS, retro on-track probabilities ``unique_id, origin, model, p``, per-fold
     diagnostics with an ``origin`` column). p = share of predictive draws whose mean over
     h=8..10 is <= the sample's target (empty when horizon < 10). Imputed test years are
-    never scored."""
+    never scored. Settings: ``config.bayes_settings()`` updated by ``bayes_kwargs``;
+    ``label`` (e.g. the dataset) prefixes the per-origin convergence warnings."""
     # local imports: models.bayes imports FORECAST_COLS from this module
-    from gbci.config import BAYES, SEED
-    from gbci.models.bayes import fit_bayes, frame_from_draws, predict_draws
+    from gbci.config import SEED, bayes_settings
+    from gbci.models.bayes import convergence_message, fit_bayes, frame_from_draws, predict_draws
     from gbci.retro import retro_samples
 
-    kw = {**BAYES, **(bayes_kwargs or {})}
+    kw = {**bayes_settings(), **(bayes_kwargs or {})}
     kw.setdefault("seed", SEED)
     seed, rhat_max = kw["seed"], kw["rhat_max"]
     imp = imputations if imputations is not None else pd.DataFrame(
@@ -133,13 +135,10 @@ def run_backtest_bayes(long_df: pd.DataFrame, groups: pd.Series, origins=ORIGINS
             warnings.simplefilter("ignore")  # re-reported below with the origin
             fit = fit_bayes(fold.train, groups, missing, **kw)
         diag = fit.diagnostics
-        n_div = int(diag.n_divergent.max()) if len(diag) else 0
-        bad = diag[diag.rhat > rhat_max]
-        if len(bad) or n_div:
-            worst = f"{bad.rhat.max():.3f}" if len(bad) else "n/a"
-            warnings.warn(f"bayes origin {fold.origin}: max R-hat {worst} "
-                          f"({len(bad)} parameters > {rhat_max}), {n_div} divergent transitions",
-                          stacklevel=2)
+        where = f"{label + ' ' if label else ''}origin {fold.origin}"
+        msg = convergence_message(diag, rhat_max, kw["num_chains"], where)
+        if msg:
+            warnings.warn(msg, stacklevel=2)
         diags.append(diag.assign(origin=fold.origin))
         y_draws, _ = predict_draws(fit, horizon, seed)
         out = frame_from_draws(fit, y_draws)

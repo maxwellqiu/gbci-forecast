@@ -10,7 +10,8 @@ from pathlib import Path
 from gbci.config import DATA_RAW, SNAPSHOTS
 from gbci.sources import GBD_FILE
 
-PACKAGES = ("pandas", "numpy", "scipy", "statsforecast", "mlforecast", "lightgbm", "torch")
+PACKAGES = ("pandas", "numpy", "scipy", "statsforecast", "mlforecast", "lightgbm", "torch",
+            "numpyro", "jax", "jaxlib")
 DATASET_SNAPSHOTS = {"who": ("owid", "wb"), "eurostat": ("eurostat", "wb"), "gbd": ("wb",)}
 REPO = Path(__file__).resolve().parents[2]
 

@@ -3,6 +3,7 @@
 The selection rule and its constants were fixed in advance in the repository (commit
 0ef95d5) before any projection was run; do not tune them after seeing results.
 """
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +48,16 @@ DEV_ORIGINS = (2004, 2006)
 TEST_ORIGINS = (2008, 2010, 2012)
 TAKEOVER_TOL = 0.05
 BAYES = dict(window=30, num_warmup=500, num_samples=500, num_chains=4, rhat_max=1.01)
+# GBCI_BAYES_FAST=1 (tests and CI only): short single-chain fits.
+BAYES_FAST = dict(num_warmup=100, num_samples=100, num_chains=1)
+
+
+def bayes_settings() -> dict:
+    """A copy of ``BAYES``, with ``BAYES_FAST`` applied when env ``GBCI_BAYES_FAST=1``."""
+    s = dict(BAYES)
+    if os.environ.get("GBCI_BAYES_FAST") == "1":
+        s.update(BAYES_FAST)
+    return s
 
 DATA_RAW = Path("data/raw")
 OUTPUTS = Path("outputs")

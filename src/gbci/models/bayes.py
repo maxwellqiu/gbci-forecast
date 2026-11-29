@@ -340,9 +340,38 @@ def _diagnostics(grouped, mu_last, n_div, num_chains, ids, regions):
     return pd.DataFrame(rows, columns=["param", "rhat", "ess", "n_divergent"])
 
 
+def convergence_issues(diag: pd.DataFrame, rhat_max: float, num_chains: int
+                       ) -> tuple[pd.DataFrame, int]:
+    """(flagged parameter rows, divergent transitions). A parameter is flagged when its R-hat
+    exceeds ``rhat_max`` or, with more than one chain (where R-hat is defined), is NaN."""
+    flag = diag.rhat > rhat_max
+    if num_chains > 1:
+        flag |= diag.rhat.isna()
+    n_div = int(diag.n_divergent.max()) if len(diag) else 0
+    return diag[flag], n_div
+
+
+def convergence_message(diag: pd.DataFrame, rhat_max: float, num_chains: int,
+                        label: str | None = None) -> str | None:
+    """Warning text for flagged R-hat or divergences (None when the fit looks converged);
+    ``label`` names the fit (dataset, origin or analysis)."""
+    bad, n_div = convergence_issues(diag, rhat_max, num_chains)
+    if not len(bad) and not n_div:
+        return None
+    if bad.rhat.notna().any():
+        worst = f"{bad.rhat.max():.3f} at {bad.loc[bad.rhat.idxmax(), 'param']}"
+    else:
+        worst = "NaN" if len(bad) else "n/a"
+    crit = f"R-hat > {rhat_max}" + (" or NaN" if num_chains > 1 else "")
+    return (f"bayes{' ' + label if label else ''}: max R-hat {worst} ({len(bad)} parameters "
+            f"flagged: {crit}), {n_div} divergent transitions")
+
+
 def fit_bayes(train: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame | None = None,
               window: int | None = 30, num_warmup=500, num_samples=500, num_chains=4,
-              seed=SEED, rhat_max=1.01) -> BayesFit:
+              seed=SEED, rhat_max=1.01, label: str | None = None) -> BayesFit:
+    """Joint NUTS fit. ``label`` (e.g. "who origin 2008") only names the fit in the
+    convergence warning."""
     ids, years, region_of, last_year, offset, data = _prepare(train, groups, missing, window)
     mcmc = MCMC(NUTS(_model), num_warmup=num_warmup, num_samples=num_samples,
                 num_chains=num_chains, chain_method="sequential", progress_bar=False)
@@ -359,12 +388,9 @@ def fit_bayes(train: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame | No
     mu_last = states[:, :, -1, 0].reshape(num_chains, num_samples, len(ids))
     regions = sorted(set(region_of))
     diag = _diagnostics(grouped, mu_last, n_div, num_chains, ids, regions)
-    bad = diag[diag.rhat > rhat_max]
-    if len(bad) or n_div:
-        warnings.warn(f"bayes: {n_div} divergent transitions; {len(bad)} parameters with "
-                      f"R-hat > {rhat_max}" + (f" (max {bad.rhat.max():.3f} at "
-                                                f"{bad.loc[bad.rhat.idxmax(), 'param']})"
-                                                if len(bad) else ""), stacklevel=2)
+    msg = convergence_message(diag, rhat_max, num_chains, label)
+    if msg:
+        warnings.warn(msg, stacklevel=2)
     params["region_idx"] = data["region_idx"]
     return BayesFit(ids=ids, years=years, mu=mu, delta=delta, params=params, diagnostics=diag,
                     last_year=last_year, regions=region_of)
@@ -445,8 +471,8 @@ def frame_from_draws(fit: BayesFit, y: np.ndarray, levels=LEVELS) -> pd.DataFram
 def forecast_bayes(train: pd.DataFrame, h: int, groups: pd.Series,
                    missing: pd.DataFrame | None = None, window: int | None = 30,
                    num_warmup=500, num_samples=500, num_chains=4, rhat_max=1.01,
-                   seed=SEED) -> pd.DataFrame:
+                   seed=SEED, label: str | None = None) -> pd.DataFrame:
     fit = fit_bayes(train, groups, missing, window=window, num_warmup=num_warmup,
                     num_samples=num_samples, num_chains=num_chains, seed=seed,
-                    rhat_max=rhat_max)
+                    rhat_max=rhat_max, label=label)
     return _frame(fit, h, seed)

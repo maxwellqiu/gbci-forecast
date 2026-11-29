@@ -42,7 +42,8 @@ def _bayes(profile: DatasetProfile, groups: pd.Series | None = None,
     if groups is None:
         raise ValueError("'bayes' needs groups (unique_id -> region)")
     from gbci.models.bayes import forecast_bayes  # lazy: keeps jax out of other imports
-    return partial(forecast_bayes, groups=groups, missing=missing, **config.BAYES)
+    return partial(forecast_bayes, groups=groups, missing=missing, label=profile.name,
+                   **config.bayes_settings())
 
 
 # Factories that take the country context (groups, missing) besides the profile.

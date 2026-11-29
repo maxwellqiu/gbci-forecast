@@ -36,3 +36,13 @@ def test_plot_required_vs_recent_writes_png(tmp_path):
     p = tmp_path / "f.png"
     plot_required_vs_recent(t, g, p)
     assert p.exists() and p.stat().st_size > 0
+
+
+def test_plot_retro_calibration_writes_png(tmp_path):
+    from gbci.report import plot_retro_calibration
+    t = pd.DataFrame({"model": ["a", "a", "bayes", "bayes"], "split": "all",
+                      "bin": ["[0.0, 0.1]", "(0.5, 1.0]"] * 2, "n": [10, 3, 8, 0],
+                      "mean_p": [0.05, 0.7, 0.04, np.nan], "frac_pos": [0.1, 0.6, 0.0, np.nan]})
+    p = tmp_path / "f9.png"
+    plot_retro_calibration(t, p)
+    assert p.exists() and p.stat().st_size > 0

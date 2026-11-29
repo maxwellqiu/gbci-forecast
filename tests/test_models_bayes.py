@@ -215,3 +215,19 @@ def test_kalman_loglik_matches_dense():
                        phi, np.array([so]), np.array([sl]), np.array([ss]))
     assert ll.shape == (1,)
     np.testing.assert_allclose(ll[0], dense, rtol=1e-10, atol=1e-10)
+
+
+def test_convergence_flags_nan_rhat_with_several_chains():
+    from gbci.models.bayes import convergence_issues, convergence_message
+    d = pd.DataFrame({"param": ["a", "b", "c"], "rhat": [1.0, np.nan, 1.2], "ess": 50.0,
+                      "n_divergent": 0})
+    bad, n_div = convergence_issues(d, 1.01, num_chains=4)
+    assert list(bad.param) == ["b", "c"] and n_div == 0
+    bad1, _ = convergence_issues(d, 1.01, num_chains=1)  # one chain: R-hat is undefined
+    assert list(bad1.param) == ["c"]
+    msg = convergence_message(d, 1.01, 4, label="who main")
+    assert "who main" in msg and "1.200" in msg and "2 parameters" in msg
+    only_nan = d.assign(rhat=[1.0, np.nan, 1.0])
+    assert "NaN" in convergence_message(only_nan, 1.01, 4)
+    assert convergence_message(d.assign(rhat=1.0), 1.01, 4) is None
+    assert "5 divergent" in convergence_message(d.assign(rhat=1.0, n_divergent=5), 1.01, 4)

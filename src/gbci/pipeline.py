@@ -2,13 +2,23 @@
 
     python -m gbci.pipeline {data,backtest,evaluate,project,report,all,crossdataset}
         [--dataset who|gbd|eurostat] [--refresh] [--out DIR] [--models a,b,...]
+        [--bayes-origins dev|all]
 
 Every stage reads its settings from ``PROFILES[dataset]`` and writes under
 ``<out>/<dataset>/`` (default ``outputs/<dataset>/``). ``crossdataset`` compares whatever
 datasets already have outputs under ``<out>/`` and writes ``<out>/cross/``.
+
+The Bayesian model (``bayes``) is never a selection candidate: T1/T2/``best``/``second`` are
+computed on CANDIDATES exactly as without it, and its results go to separate tables (T1b,
+T2b, T3_assessment_bayes, T9) and to the takeover rule (WHO only). Fitting it on anything
+but the development origins (``--bayes-origins dev``, backtest only) requires a commit at
+or after the git tag ``bayes-frozen`` (spec 5.3); ``GBCI_ALLOW_UNFROZEN=1`` bypasses that
+check in tests. ``GBCI_BAYES_FAST=1`` shortens the fits (tests and CI only).
 """
 import argparse
 import math
+import os
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -17,25 +27,30 @@ from pathlib import Path
 
 import pandas as pd
 
-from gbci.backtest import run_backtest
+from gbci.backtest import PROB_COLS, run_backtest, run_backtest_bayes
 from gbci.config import (
-    CANDIDATES, CHECKPOINTS, DATA_RAW, ENSEMBLE_MEMBERS, OUTPUTS, PROFILES,
-    DatasetProfile,
+    CANDIDATES, CHECKPOINTS, DATA_RAW, DEV_ORIGINS, ENSEMBLE_MEMBERS, OUTPUTS, PROFILES,
+    TEST_ORIGINS, DatasetProfile, bayes_settings,
 )
 from gbci.data import attach_groups, fetch_owid_snapshot, fetch_wb_groups, read_groups
+from gbci.decline import required_decline
 from gbci.evaluate import (
-    country_dm, holm, mase_scales, read_selection, score, select_model, write_selection,
+    country_dm, holm, mase_scales, read_main_model, read_selection, score, select_model,
+    takeover, write_selection,
 )
 from gbci.models.ensemble import add_ensemble
 from gbci.models.registry import get_forecaster
-from gbci.project import project, run_assessments, sensitivity_agreement
-from gbci.manifest import update_manifest
+from gbci.project import assess_bayes, project, run_assessments, sensitivity_agreement
+from gbci.manifest import REPO, update_manifest
+from gbci.retro import retro_calibration, retro_probs_gaussian, retro_samples, retro_scores
 from gbci.sources import eurostat_status_counts, fetch_eurostat, load_long, snapshot_path
 
 STAGES = ("data", "backtest", "evaluate", "project", "report")
-ALL_MODELS = (*CANDIDATES, "hybrid")
+ALL_MODELS = (*CANDIDATES, "hybrid", "bayes")
 LONG_REPORT_H = (1, 5, 10)
 END_YEAR = max(CHECKPOINTS)
+FREEZE_TAG = "bayes-frozen"
+NO_IMPUTATIONS = pd.DataFrame(columns=["unique_id", "ds", "bridge_end"])
 
 
 class PipelineError(Exception):
@@ -49,6 +64,7 @@ class Run:
     out: Path
     models: tuple[str, ...]
     refresh: bool = False
+    bayes_origins: str = "all"  # "dev": backtest bayes on DEV_ORIGINS only, into bayes_dev/
 
     @property
     def tables(self) -> Path:
@@ -59,7 +75,8 @@ class Run:
 
 
 def model_set(profile: DatasetProfile, requested: list[str] | None = None) -> tuple[str, ...]:
-    """CANDIDATES + hybrid, minus the profile's exclusions, intersected with ``requested``."""
+    """CANDIDATES + hybrid + bayes, minus the profile's exclusions, intersected with
+    ``requested``."""
     if requested is not None:
         unknown = sorted(set(requested) - set(ALL_MODELS))
         if unknown:
@@ -94,6 +111,60 @@ def _read_imputations(run: Run) -> pd.DataFrame | None:
 def _write(df: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False)
+
+
+def _groups_series(path: Path) -> pd.Series:
+    """unique_id -> World Bank region, from a ``groups.csv`` (code, region, income)."""
+    if not path.exists():
+        raise PipelineError(f"{path} not found; the bayes model needs regions (run the data stage)")
+    g = pd.read_csv(path, dtype={"code": str})
+    return pd.Series(g.region.to_numpy(), index=g.code.to_numpy(), name="region")
+
+
+def _read_groups(run: Run) -> pd.Series:
+    return _groups_series(run.out / "groups.csv")
+
+
+def _has_bayes_rows(ds_dir: Path, horizon: int) -> bool:
+    path = ds_dir / f"backtest_h{horizon}.csv"
+    return path.exists() and "bayes" in set(pd.read_csv(path, usecols=["model"]).model)
+
+
+# ---------------------------------------------------------------- bayes freeze guard
+
+def _is_frozen(tag: str = FREEZE_TAG) -> bool:
+    """True if ``tag`` names HEAD or an ancestor of HEAD in this code's repository."""
+    try:
+        r = subprocess.run(["git", "merge-base", "--is-ancestor", tag, "HEAD"], cwd=REPO,
+                           capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def require_frozen(what: str) -> None:
+    """Spec 5.3: no bayes results beyond the development origins before the model is frozen."""
+    if os.environ.get("GBCI_ALLOW_UNFROZEN") == "1":
+        print(f"  warning: GBCI_ALLOW_UNFROZEN=1, {what} runs without the {FREEZE_TAG!r} "
+              "tag check (tests only)")
+        return
+    if not _is_frozen():
+        raise PipelineError(
+            f"{what} needs a commit at or after the git tag {FREEZE_TAG!r} (spec 5.3: no "
+            f"bayes results beyond the development origins {list(DEV_ORIGINS)} before the "
+            "model is frozen). Use --bayes-origins dev for development, or --models without "
+            "bayes; GBCI_ALLOW_UNFROZEN=1 is for tests only")
+
+
+def retro_splits(profile: DatasetProfile) -> dict[str, tuple[int, ...]] | None:
+    """Origin splits of the retrospective GBCI check (spec 5.5); None when horizon < 10.
+
+    The takeover dataset (WHO) reports dev and test origins separately, plus all."""
+    if profile.horizon < 10:
+        return None
+    if profile.takeover:
+        return {"dev": DEV_ORIGINS, "test": TEST_ORIGINS, "all": profile.origins}
+    return {"all": profile.origins}
 
 
 # ---------------------------------------------------------------- data
@@ -159,7 +230,7 @@ def _backtest(long_df: pd.DataFrame, models, profile: DatasetProfile, origins, h
               min_train: int, label: str, imputations: pd.DataFrame | None = None) -> pd.DataFrame:
     frames = []
     for m in models:
-        if m == "ensemble":
+        if m in ("ensemble", "bayes"):  # ensemble is built below; bayes has its own runner
             continue
         t0 = time.perf_counter()
         bt = run_backtest(long_df, {m: get_forecaster(m, profile)}, origins, horizon, min_train,
@@ -175,21 +246,96 @@ def _backtest(long_df: pd.DataFrame, models, profile: DatasetProfile, origins, h
     return bt
 
 
-def stage_backtest(run: Run) -> None:
+def _run_bayes(run: Run, long_df: pd.DataFrame, imp: pd.DataFrame | None, origins,
+               label: str):
+    """Bayesian backtest on ``origins`` (rows, retro probabilities, diagnostics)."""
+    p = run.profile
+    kw = bayes_settings()
+    print(f"  [{label}] bayes settings: {kw}")
+    t0 = time.perf_counter()
+    rows, probs, diag = run_backtest_bayes(long_df, _read_groups(run), origins, p.horizon,
+                                           p.min_train, imp, kw, label=run.dataset)
+    from gbci.models.bayes import convergence_issues
+
+    n_bad = n_div = 0
+    for _, d in diag.groupby("origin"):
+        bad, nd = convergence_issues(d, kw["rhat_max"], kw["num_chains"])
+        n_bad, n_div = n_bad + len(bad), n_div + nd
+    print(f"  [{label}] bayes: {len(rows)} rows, {diag.origin.nunique()} fits, "
+          f"{time.perf_counter() - t0:.1f}s; {n_bad} flagged R-hat, {n_div} divergent "
+          "transitions (bayes_diagnostics.csv)")
+    return rows, probs, diag
+
+
+def _retro_sample_set(long_df: pd.DataFrame, imp: pd.DataFrame | None,
+                      bt: pd.DataFrame) -> pd.DataFrame:
+    keys = bt[["unique_id", "origin"]].drop_duplicates()
+    return retro_samples(long_df, imp if imp is not None else NO_IMPUTATIONS, keys, horizon=10)
+
+
+def _retro_probs(bt: pd.DataFrame, samples: pd.DataFrame,
+                 bayes_probs: pd.DataFrame | None) -> pd.DataFrame:
+    """Gaussian probabilities for every non-bayes model plus the draw-based bayes ones."""
+    parts = [retro_probs_gaussian(bt[bt.model != "bayes"], samples)]
+    if bayes_probs is not None and len(bayes_probs):
+        parts.append(bayes_probs[PROB_COLS])
+    return pd.concat(parts, ignore_index=True)
+
+
+def _backtest_bayes_dev(run: Run) -> None:
+    """Development runs (spec 5.3): bayes only, on DEV_ORIGINS, into ``bayes_dev/``."""
+    if "bayes" not in run.models:
+        raise PipelineError("--bayes-origins dev runs only the bayes model, which is not in the "
+                            "model set")
+    if not run.profile.takeover:
+        raise PipelineError(f"--bayes-origins dev: the development origins {list(DEV_ORIGINS)} "
+                            f"are WHO origins (spec 5.3), not {run.dataset}")
     p = run.profile
     long_df = _read_long(run)
     imp = _read_imputations(run)
+    rows, probs, diag = _run_bayes(run, long_df, imp, DEV_ORIGINS, f"dev h{p.horizon}")
+    if rows.empty:
+        raise PipelineError(f"no eligible bayes folds at the dev origins {list(DEV_ORIGINS)} "
+                            f"for {run.dataset}")
+    dev = run.out / "bayes_dev"
+    _write(rows, dev / f"backtest_h{p.horizon}.csv")
+    _write(probs, dev / "retro_probs.csv")
+    _write(diag, dev / "bayes_diagnostics.csv")
+    print(f"[backtest] {run.dataset}: bayes on dev origins {sorted(rows.origin.unique())}, "
+          f"{rows.unique_id.nunique()} countries; other models and the long horizon skipped "
+          f"-> {dev}")
+
+
+def stage_backtest(run: Run) -> None:
+    if run.bayes_origins == "dev":
+        return _backtest_bayes_dev(run)
+    p = run.profile
+    with_bayes = "bayes" in run.models
+    if with_bayes:  # refuse before any model runs
+        require_frozen(f"the bayes backtest on {run.dataset} origins {list(p.origins)}")
+    long_df = _read_long(run)
+    imp = _read_imputations(run)
     bt = _backtest(long_df, run.models, p, p.origins, p.horizon, p.min_train, f"h{p.horizon}", imp)
+    bayes_probs = None
+    if with_bayes:
+        rows, bayes_probs, diag = _run_bayes(run, long_df, imp, p.origins, f"h{p.horizon}")
+        bt = pd.concat([bt, rows], ignore_index=True) if len(bt) else rows
+        _write(diag, run.out / "bayes_diagnostics.csv")
     if bt.empty:
         raise PipelineError(f"backtest produced no rows for {run.dataset} (no eligible folds)")
     _write(bt, run.backtest_path(p.horizon))
     msg = (f"[backtest] {run.dataset}: {bt.model.nunique()} models, {bt.unique_id.nunique()} "
            f"countries, {bt.origin.nunique()} origins, h<= {p.horizon}")
+    if retro_splits(p) is not None:
+        samples = _retro_sample_set(long_df, imp, bt)
+        _write(_retro_probs(bt, samples, bayes_probs), run.out / "retro_probs.csv")
+    else:
+        print(f"  retro_probs: skipped (horizon {p.horizon} < 10)")
 
     if p.long_horizon:
         n = long_df.groupby("unique_id").size()
         long_ids = n[n >= p.long_min_years].index
-        cands = tuple(m for m in run.models if m in CANDIDATES)
+        cands = tuple(m for m in run.models if m in CANDIDATES)  # never bayes
         lbt = _backtest(long_df[long_df.unique_id.isin(long_ids)], cands, p, p.long_origins,
                         p.long_horizon, p.min_train, f"h{p.long_horizon}", imp
                         ) if len(long_ids) else None
@@ -236,6 +382,55 @@ def _dm_table(bt: pd.DataFrame, cands, best: str, horizons) -> pd.DataFrame:
     return t2
 
 
+def _dm_bayes_table(bt: pd.DataFrame, best: str, horizons) -> pd.DataFrame:
+    """T2b: bayes vs the selected model and vs drift, per horizon and loss, in T2's columns.
+
+    A separate family from T2 (whose comparisons and Holm adjustment are unchanged):
+    p_t_holm is p_t Holm-adjusted over the T2b comparisons at the same horizon and loss."""
+    present = set(bt.model)
+    refs = [r for r in dict.fromkeys([best, "drift"]) if r in present]
+    rows = []
+    for h in horizons:
+        for ref in refs:
+            for loss in ("squared", "absolute"):
+                r = country_dm(bt, "bayes", ref, h=h, loss=loss)
+                rows.append(dict(h=h, model="bayes", reference=ref, loss=loss,
+                                 mean_loss_diff_model_minus_ref=r.pop("mean_d"), **r))
+    t2 = pd.DataFrame(rows)
+    if len(t2):
+        t2.insert(t2.columns.get_loc("p_t") + 1, "p_t_holm",
+                  t2.groupby(["h", "loss"], group_keys=False).p_t.apply(holm))
+    return t2
+
+
+def _stored_bayes_probs(run: Run) -> pd.DataFrame | None:
+    path = run.out / "retro_probs.csv"
+    probs = pd.read_csv(path, dtype={"unique_id": str}) if path.exists() else None
+    if probs is None or not (probs.model == "bayes").any():
+        print(f"  warning: no bayes probabilities in {path}; rerun the backtest stage with bayes")
+        return None
+    return probs[probs.model == "bayes"]
+
+
+def _retro_tables(run: Run, samples: pd.DataFrame, probs: pd.DataFrame, splits) -> None:
+    """T9 (confusion matrix, Brier with country-bootstrap interval) and T9b (calibration),
+    each per origin split."""
+    t9 = retro_scores(samples, probs, splits)
+    _write(t9, run.tables / "T9_retro_scores.csv")
+    cal = []
+    for name, origins in splits.items():
+        sub = samples[samples.origin.isin(origins)]
+        c = retro_calibration(sub, probs[probs.origin.isin(origins)])
+        c.insert(1, "split", name)
+        cal.append(c)
+    _write(pd.concat(cal, ignore_index=True), run.tables / "T9b_retro_calibration.csv")
+    for name, origins in splits.items():
+        n = samples.origin.isin(origins)
+        print(f"  retro check ({name}): {int(n.sum())} samples, {int(samples.label[n].sum())} "
+              "on track; Brier " + ", ".join(
+                  f"{r.model} {r.brier:.3f}" for r in t9[t9.split == name].itertuples()))
+
+
 def stage_evaluate(run: Run) -> None:
     p = run.profile
     long_df = _read_long(run)
@@ -249,10 +444,32 @@ def stage_evaluate(run: Run) -> None:
     _write(scores[scores.h.isin(hs)].reset_index(drop=True), run.tables / "T1_scores.csv")
 
     best, second = select_model(scores, cands, h=p.horizon)
+    with_bayes = "bayes" in present
+    splits = retro_splits(p)
+    samples = probs = None
+    if splits is not None:
+        samples = _retro_sample_set(long_df, _read_imputations(run), bt)
+        probs = _retro_probs(bt, samples, _stored_bayes_probs(run) if with_bayes else None)
+        _write(probs, run.out / "retro_probs.csv")
+        _retro_tables(run, samples, probs, splits)
+    else:
+        print(f"  retro check (T9, T9b): skipped (horizon {p.horizon} < 10)")
+    tk = None
+    if p.takeover and with_bayes and samples is not None:
+        tk = takeover(bt, mase_scales(long_df, TEST_ORIGINS), samples, probs, reference=best)
+        print(f"  takeover (test origins {tk['origins']}, h={p.horizon}): bayes vs {best}: "
+              f"MASE {tk['mase_prop']:.3f} vs {tk['mase_ref']:.3f} ({tk['pass_mase']}), "
+              f"cov95 {tk['cov95_prop']:.3f} vs {tk['cov95_ref']:.3f} ({tk['pass_cov']}), "
+              f"Brier {tk['brier_prop']:.3f} vs {tk['brier_ref']:.3f} ({tk['pass_brier']}) "
+              f"-> takeover {tk['takeover']}")
     write_selection(run.out / "selection.json", best, second, scores[scores.h == p.horizon],
-                    h=p.horizon)
+                    h=p.horizon, takeover=tk)
     dm_models = cands + (["hybrid"] if "hybrid" in present else [])  # compared, never selected
     _write(_dm_table(bt, dm_models, best, hs), run.tables / "T2_dm.csv")
+    if with_bayes:  # bayes is reported, never selected: separate tables
+        t1b = score(bt, scales, [*cands, "bayes"])
+        _write(t1b[t1b.h.isin(hs)].reset_index(drop=True), run.tables / "T1b_scores_with_bayes.csv")
+        _write(_dm_bayes_table(bt, best, hs), run.tables / "T2b_dm_bayes.csv")
 
     if "hybrid" in present:
         t4 = score(bt, scales, ["hybrid", *cands])
@@ -278,34 +495,60 @@ def stage_evaluate(run: Run) -> None:
 # ---------------------------------------------------------------- project
 
 def stage_project(run: Run) -> None:
+    """Assessments with the main model (selection ``main_model``: the takeover winner, else
+    the pre-registered best). When bayes was backtested but is not the main model, its own
+    assessment (T3_assessment_bayes) joins the agreement table as analysis "bayes"."""
     if not run.profile.project:
         print(f"[project] {run.dataset}: skipped (no GBCI assessment for this dataset)")
         return
     sel = run.out / "selection.json"
     if not sel.exists():
         raise PipelineError(f"{sel} not found; run the evaluate stage first")
+    best, _ = read_selection(sel)
+    main_model = read_main_model(sel)
+    bayes_extra = (main_model != "bayes" and "bayes" in run.models
+                   and _has_bayes_rows(run.out, run.profile.horizon))
+    groups = None
+    if main_model == "bayes" or bayes_extra:
+        require_frozen(f"the bayes projection on {run.dataset}")
+        groups = _read_groups(run)
     long_df = _read_long(run)
     nofill_path = run.out / "clean_long_nofill.csv"
     nofill = _read_long(run, nofill_path.name) if nofill_path.exists() else None
     if nofill is None:
         print(f"  nofill: skipped ({nofill_path} not found; run the data stage)")
-    res = run_assessments(long_df, sel, run.profile, nofill_df=nofill,
-                          imputations=_read_imputations(run))
+    imp = _read_imputations(run)
+    kw, diags = bayes_settings(), []
+    res = run_assessments(long_df, sel, run.profile, nofill_df=nofill, imputations=imp,
+                          main_model=main_model if main_model != best else None, groups=groups,
+                          bayes_kwargs=kw, diagnostics=diags)
+    if bayes_extra:
+        res["bayes"] = assess_bayes(long_df, groups, imp, end_year=END_YEAR, profile=run.profile,
+                                    bayes_kwargs=kw, diagnostics=diags, analysis="bayes")
     for name, df in res.items():
         _write(df, run.tables / f"T3_assessment_{name}.csv")
     agree = sensitivity_agreement(res)
     _write(agree, run.tables / "T3b_sensitivity_agreement.csv")
-    best, _ = read_selection(sel)
-    path = project(long_df, get_forecaster(best, run.profile), END_YEAR)
+    fc = get_forecaster(main_model, run.profile, groups=groups, missing=imp)
+    path = project(long_df, fc, END_YEAR)
     _write(path, run.out / "projection_main.csv")
+    t8 = required_decline(long_df, imp, res["main"], checkpoints=CHECKPOINTS)
+    _write(t8, run.tables / "T8_required_decline.csv")
+    if diags:
+        _write(pd.concat(diags, ignore_index=True), run.out / "bayes_diagnostics_project.csv")
     main_ = res["main"]
     on = {y: int((main_[main_.year == y].p_on_track >= 0.5).sum()) for y in CHECKPOINTS}
     n = main_.unique_id.nunique()
-    print(f"[project] {run.dataset}: {best}, {n} countries; p_on_track >= 0.5: "
+    who = main_model + (f" (takeover; pre-registered {best})" if main_model != best else "")
+    print(f"[project] {run.dataset}: {who}, {n} countries; p_on_track >= 0.5: "
           + ", ".join(f"{k} in {y}" for y, k in on.items()) + f" -> {run.out}")
     for r in agree.itertuples():
         print(f"  {r.analysis} {r.year}: {r.on_track_alt} on track (main {r.on_track_main}), "
               f"same call {r.frac_same_class:.0%}, kappa {r.kappa:.2f}, n={r.n_countries}")
+    gap = t8.gap_2040_pct.dropna()
+    print(f"  T8 required decline: {len(t8)} countries, median gap to the 2040 requirement "
+          f"{gap.median():+.2f} points/yr" if len(gap) else f"  T8 required decline: {len(t8)} "
+          "countries")
 
 
 # ---------------------------------------------------------------- report
@@ -363,18 +606,33 @@ def stage_crossdataset(out: Path) -> None:
 
 
 def _same_model_t7b(out: Path, cross: Path) -> None:
-    """Post-hoc T7b: WHO vs GBD with each dataset's selected model applied to both."""
+    """Post-hoc T7b: WHO vs GBD with each dataset's main model (and bayes, when both
+    backtests include it) applied to both."""
     from gbci.crossval import same_model_comparison
 
     longs = {ds: out / ds / "clean_long.csv" for ds in ("who", "gbd")}
     if not all(p.exists() for p in longs.values()):
         print("  T7b skipped: who and gbd clean_long.csv are needed")
         return
-    models = [read_selection(out / ds / "selection.json")[0] for ds in ("who", "gbd")]
+    dss = ("who", "gbd")
+    mains = [read_main_model(out / ds / "selection.json") for ds in dss]
+    with_bayes = all(_has_bayes_rows(out / ds, PROFILES[ds].horizon) for ds in dss)
+    models = list(dict.fromkeys(mains + (["bayes"] if with_bayes else [])))
+    groups_by_ds = missing_by_ds = None
+    if "bayes" in models:
+        require_frozen("the bayes WHO-vs-GBD comparison (T7b)")
+        groups_by_ds = {ds: _groups_series(out / ds / "groups.csv") for ds in dss}
+        imps = {ds: out / ds / "imputations.csv" for ds in dss}
+        missing_by_ds = {ds: pd.read_csv(p, dtype={"unique_id": str}) if p.exists() else None
+                         for ds, p in imps.items()}
+    diags = []
     table, assessed = same_model_comparison(
         {ds: pd.read_csv(p, dtype={"unique_id": str}) for ds, p in longs.items()},
-        models, year=END_YEAR)
+        models, year=END_YEAR, groups_by_ds=groups_by_ds, missing_by_ds=missing_by_ds,
+        diagnostics=diags)
     _write(table, cross / "T7b_same_model.csv")
+    if diags:
+        _write(pd.concat(diags, ignore_index=True), cross / "bayes_diagnostics_cross.csv")
     for (m, ds), df in assessed.items():
         _write(df, cross / f"T7b_assess_{m}_{ds}.csv")
     for r in table.itertuples():
@@ -389,6 +647,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--refresh", action="store_true", help="re-download raw snapshots (data stage)")
     ap.add_argument("--out", type=Path, default=None, help=f"output root (default: {OUTPUTS})")
     ap.add_argument("--models", help="comma-separated subset of models")
+    ap.add_argument("--bayes-origins", choices=("dev", "all"), default="all",
+                    help="dev: backtest stage only; run only bayes, on the development origins "
+                         f"{list(DEV_ORIGINS)}, into <out>/<dataset>/bayes_dev/")
     return ap.parse_args(argv)
 
 
@@ -397,6 +658,8 @@ def main(argv=None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)  # progress lines appear in logs as they happen
     try:
+        if args.bayes_origins == "dev" and args.stage != "backtest":
+            raise PipelineError("--bayes-origins dev applies only to the backtest stage")
         if args.stage == "crossdataset":
             out = Path(args.out or OUTPUTS)
             stage_crossdataset(out)
@@ -405,7 +668,7 @@ def main(argv=None) -> None:
         requested = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
         profile = PROFILES[args.dataset]
         run = Run(args.dataset, profile, Path(args.out or OUTPUTS) / args.dataset,
-                  model_set(profile, requested), args.refresh)
+                  model_set(profile, requested), args.refresh, args.bayes_origins)
         if requested is not None and args.out is None:
             print(f"warning: --models without --out is overwriting the official outputs in "
                   f"{run.out}/ with a model subset; pass --out DIR to keep them")

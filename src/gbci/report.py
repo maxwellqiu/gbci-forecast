@@ -1,4 +1,4 @@
-"""Figures F1-F6 from the stage outputs. Missing inputs skip a figure, never crash."""
+"""Figures F1-F9 from the stage outputs. Missing inputs skip a figure, never crash."""
 import json
 import math
 from pathlib import Path
@@ -24,7 +24,7 @@ BLUE, ORANGE = "#257de0", "#f47230"
 MODEL_COLORS = {
     "linear": "#257de0", "naive": "#f47230", "drift": "#00b894", "ets": "#f2a600",
     "arima": "#ee7fac", "lgbm_id": "#008a17", "lgbm_noid": "#6a4ce2", "ensemble": "#ec4647",
-    "mlp": "#555555",
+    "mlp": "#555555", "bayes": "#8c4a1c",
 }
 INCOME_ORDER = ["Low income", "Lower middle income", "Upper middle income", "High income"]
 # Ordered, clearly distinct hues (red -> orange -> teal -> navy) that stay apart in lightness.
@@ -284,6 +284,11 @@ def make_report(out: Path, profile: DatasetProfile) -> tuple[list[Path], list[st
     panels = sensitivity_panels(t3, sel.get("second", "?"))
     attempt("F6", [t3["main"], panels or None],
             lambda: fig_sensitivity(out, t3["main"], panels, year))
+    t8 = _read(tables / "T8_required_decline.csv", **read)
+    t9b = _read(tables / "T9b_retro_calibration.csv")
+    f8, f9 = out / "figures" / "F8_required_vs_recent.png", out / "figures" / "F9_retro_calibration.png"
+    attempt("F8", [t8], lambda: (plot_required_vs_recent(t8, groups, f8), f8)[1])
+    attempt("F9", [t9b], lambda: (plot_retro_calibration(t9b, f9), f9)[1])
     return written, skipped
 
 
@@ -333,4 +338,44 @@ def plot_required_vs_recent(table: pd.DataFrame, groups: pd.DataFrame, path: Pat
               fontsize=6, loc="best", frameon=False)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
+    _save(fig, path)
+
+
+SPLIT_ORDER = ("dev", "test", "all")
+
+
+def plot_retro_calibration(table: pd.DataFrame, path: Path) -> None:
+    """F9: retrospective GBCI check calibration (T9b), one panel per origin split: mean
+    predicted probability against the observed share on track, per model and probability
+    bin; point area grows with the number of samples in the bin."""
+    t = table.dropna(subset=["mean_p", "frac_pos"])
+    t = t[t.n > 0]
+    present = list(dict.fromkeys(table["split"])) if "split" in table.columns else ["all"]
+    splits = [x for x in SPLIT_ORDER if x in present] + [x for x in present if x not in SPLIT_ORDER]
+    fig, axes = plt.subplots(1, len(splits), figsize=(3.3 * len(splits) + 1.2, 3.4),
+                             squeeze=False)
+    models = list(dict.fromkeys(table.model))
+    for ax, sp in zip(axes.flat, splits):
+        g = t[t["split"] == sp] if "split" in t.columns else t
+        ax.plot([0, 1], [0, 1], color=INK2, lw=0.8, ls=":")
+        for k, m in enumerate(models):
+            gm = g[g.model == m].sort_values("mean_p")
+            if gm.empty:
+                continue
+            col = MODEL_COLORS.get(m, plt.cm.tab10(k % 10))
+            ax.plot(gm.mean_p, gm.frac_pos, color=col, lw=0.8, alpha=0.6, zorder=2)
+            ax.scatter(gm.mean_p, gm.frac_pos, s=12 + 4 * gm.n, color=col, alpha=0.8,
+                       edgecolors="white", linewidths=0.6, zorder=3,
+                       label=m if sp == splits[0] else None)
+        ax.set(xlim=(-0.03, 1.03), ylim=(-0.03, 1.03), xlabel="Mean predicted p(on track)",
+               title=f"{sp} origins")
+        ax.set_aspect("equal")
+    axes.flat[0].set_ylabel("Observed share on track")
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    if handles:
+        axes.flat[-1].legend(handles, labels, loc="upper left", bbox_to_anchor=(1.02, 1),
+                             frameon=False, title="model (point area ~ n)")
+    fig.suptitle("Retrospective GBCI check: calibration (dotted line = perfect)", x=0.01,
+                 ha="left")
+    fig.tight_layout()
     _save(fig, path)

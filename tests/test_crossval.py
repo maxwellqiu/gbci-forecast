@@ -166,3 +166,29 @@ def test_crossdataset_stage_same_model_skipped_without_long(tmp_path, capsys):
     main(["crossdataset", "--out", str(tmp_path)])
     assert not (tmp_path / "cross" / "T7b_same_model.csv").exists()
     assert "T7b skipped" in capsys.readouterr().out
+
+
+def test_same_model_bayes_needs_groups(synthetic_long):
+    with pytest.raises(ValueError, match="groups"):
+        same_model_comparison({"who": synthetic_long, "gbd": synthetic_long}, ["bayes"])
+
+
+def test_crossdataset_t7b_adds_bayes(tmp_path, synthetic_long, monkeypatch):
+    """With bayes in both backtests, T7b = dedupe([who main, gbd main, "bayes"])."""
+    monkeypatch.setenv("GBCI_BAYES_FAST", "1")
+    monkeypatch.setenv("GBCI_ALLOW_UNFROZEN", "1")
+    groups = pd.DataFrame({"code": ["AAA", "BBB", "CCC", "DDD"], "region": ["R1", "R1", "R2", "R2"],
+                           "income": ["High income"] * 4})
+    for ds in ("who", "gbd"):
+        _make_ds(tmp_path, ds, [1.0, 2.0, 3.0], True)
+        d = tmp_path / ds
+        synthetic_long.to_csv(d / "clean_long.csv", index=False)
+        groups.to_csv(d / "groups.csv", index=False)
+        pd.DataFrame({"model": ["naive", "bayes"]}).to_csv(d / "backtest_h10.csv", index=False)
+    main(["crossdataset", "--out", str(tmp_path)])
+    c = tmp_path / "cross"
+    t = pd.read_csv(c / "T7b_same_model.csv")
+    assert list(t.model) == ["naive", "bayes"]
+    b = pd.read_csv(c / "T7b_assess_bayes_who.csv")
+    assert set(b.model) == {"bayes"} and set(b.year) == {2030, 2040}
+    assert set(pd.read_csv(c / "bayes_diagnostics_cross.csv").analysis) == {"T7b who", "T7b gbd"}
