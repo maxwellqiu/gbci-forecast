@@ -65,6 +65,12 @@ forecasting framework (cause-specific mortality driven by SDI and risk-factor ex
 cascading from all-cause mortality); age-standardised to the GBD world population; 250
 draws, 95% UIs. Global ASMR forecast 16.1 (2024) to 16.7 (2050) per 100 000 (lines 335-337).
 
+The published abstract (PubMed, retrieved 2026-11-29) has updated numbers: 764 000 deaths
+in 2023 (accepted manuscript: 762 000) and 1·37 million deaths forecast for 2050 (1·36
+million). Quote numbers from the published abstract, not the accepted manuscript; the
+Q1/Q2 findings concern methods and presentation and are not affected. PubMed lists the
+author as the collective "GBD 2023 Breast Cancer Collaborators".
+
 Not verified: the author order "Bhangdia K, May ML, Kocarnik JM" in row 1 (the manuscript
 lists only "GBD 2023 Breast Cancer Collaborators" and the corresponding author).
 
