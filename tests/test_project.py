@@ -163,3 +163,52 @@ def test_sensitivity_agreement():
     assert f.kappa == 0.0 and f.frac_same_class == 0.5 and f.on_track_alt == 0
     assert f.on_track_main_kept == 0 and f.calls_changed == "A;B"
     assert t.loc[("allflip", 2040)].calls_changed == "A"
+
+
+@pytest.fixture(scope="module")
+def bayes_kwargs():
+    return dict(num_warmup=150, num_samples=150, num_chains=1, window=None)
+
+
+@pytest.fixture
+def groups4():
+    return pd.Series({"AAA": "r1", "BBB": "r1", "CCC": "r2", "DDD": "r2"})
+
+
+def test_assess_bayes_columns_and_years(synthetic_long, groups4, bayes_kwargs):
+    out = P.assess_bayes(synthetic_long, groups4, bayes_kwargs=bayes_kwargs)
+    assert list(out.columns) == P.COLS
+    assert set(out.unique_id) == set("AAA BBB CCC DDD".split())
+    for u in out.unique_id.unique():
+        assert sorted(out[out.unique_id == u].year) == [2030, 2040]
+    assert out.p_on_track.between(0, 1).all()
+    r = out[out.year == 2030]
+    assert (r.target_rate / r.baseline_rate).to_numpy() == pytest.approx(0.975 ** 10)
+    assert (out.lo95_rate <= out.hi95_rate).all()
+
+
+def test_assess_bayes_last_year_before_2020(synthetic_long, groups4, bayes_kwargs):
+    out = P.assess_bayes(synthetic_long, groups4, bayes_kwargs=bayes_kwargs)
+    b = out[out.unique_id == "BBB"]
+    assert sorted(b.year) == [2030, 2040]
+    assert np.isfinite(b.p_on_track).all()
+
+
+def test_assess_model_dispatch(synthetic_long, make_stub, monkeypatch):
+    monkeypatch.setattr(P, "get_forecaster", lambda name, profile=None: make_stub())
+    out = P.assess_model(synthetic_long, "drift", P.PROFILES["who"])
+    assert out.model.unique().tolist() == ["drift"]
+
+
+def test_run_assessments_main_model_override(synthetic_long, make_stub, tmp_path, monkeypatch):
+    monkeypatch.setattr(P, "get_forecaster", lambda name, profile=None: make_stub())
+    sel = tmp_path / "sel.json"
+    write_selection(sel, "naive", "drift", pd.DataFrame([{"model": "naive"}]))
+    res = P.run_assessments(synthetic_long, sel, main_model="drift")
+    assert res["main"].model.unique().tolist() == ["drift"]
+    assert res["pre2020"].model.unique().tolist() == ["drift"]
+    assert res["covid_interp"].model.unique().tolist() == ["drift"]
+    assert res["preregistered"].model.unique().tolist() == ["naive"]
+    assert res["second_best"].model.unique().tolist() == ["drift"]
+    res2 = P.run_assessments(synthetic_long, sel)
+    assert "preregistered" not in res2

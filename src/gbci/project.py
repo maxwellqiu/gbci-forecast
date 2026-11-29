@@ -6,12 +6,12 @@ import numpy as np
 import pandas as pd
 
 from gbci.config import (
-    ANNUAL_REDUCTION, BASELINE_YEAR, CHECKPOINTS, PROFILES, DatasetProfile,
+    ANNUAL_REDUCTION, BASELINE_YEAR, BAYES, CHECKPOINTS, PROFILES, DatasetProfile,
 )
 from gbci.crossval import CLASS_THRESHOLD, assessment_agreement
 from gbci.evaluate import read_selection
 from gbci.models.registry import get_forecaster
-from gbci.target import prob_below
+from gbci.target import prob_below, prob_below_draws
 
 
 def project(long_df: pd.DataFrame, forecaster, end_year: int = 2040) -> pd.DataFrame:
@@ -71,6 +71,56 @@ def assess(long_df: pd.DataFrame, model_name: str, end_year: int = 2040,
     return out
 
 
+def assess_bayes(long_df: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame | None = None,
+                 end_year: int = 2040, checkpoints=CHECKPOINTS,
+                 profile: DatasetProfile = PROFILES["who"],
+                 bayes_kwargs: dict | None = None) -> pd.DataFrame:
+    """Draw-based assessment from one Bayesian fit: per posterior draw the 2020 latent level
+    sets the threshold, and p_on_track is the share of draws of y at the checkpoint below it."""
+    from gbci.models.bayes import fit_bayes, level_draws, predict_draws
+    if end_year < max(checkpoints):
+        raise ValueError("end_year must be >= the last checkpoint")
+    kw = dict(BAYES if bayes_kwargs is None else bayes_kwargs)
+    seed = kw.get("seed", 42)
+    fit = fit_bayes(long_df, groups, missing, **kw)
+    last = long_df.groupby("unique_id").ds.max().reindex(fit.ids).to_numpy()
+    h = int(end_year - last.min())
+    if h < 1:
+        raise ValueError("end_year must exceed the earliest last observed year")
+    y_draws, _ = predict_draws(fit, h, seed)
+    base = level_draws(fit, BASELINE_YEAR, seed)
+    step = math.log(1 - ANNUAL_REDUCTION)
+    rows = []
+    for c, uid in enumerate(fit.ids):
+        for year in checkpoints:
+            k = int(year - last[c]) - 1
+            if k < 0 or k >= h:
+                warnings.warn(f"no forecast row for (country, year): {[(uid, year)]}")
+                continue
+            y = y_draws[:, c, k]
+            thr = base[:, c] + (year - BASELINE_YEAR) * step
+            rows.append(dict(
+                unique_id=uid, model="bayes", year=int(year),
+                baseline_rate=math.exp(np.median(base[:, c])),
+                target_rate=math.exp(np.median(thr)),
+                y_hat_rate=math.exp(np.median(y)),
+                lo95_rate=math.exp(np.quantile(y, 0.025)),
+                hi95_rate=math.exp(np.quantile(y, 0.975)),
+                p_on_track=prob_below_draws(y, thr)))
+    return pd.DataFrame(rows, columns=COLS).sort_values(["unique_id", "year"]).reset_index(drop=True)
+
+
+def assess_model(long_df: pd.DataFrame, model_name: str, profile: DatasetProfile = PROFILES["who"],
+                 groups: pd.Series | None = None, missing: pd.DataFrame | None = None,
+                 end_year: int = 2040, bayes_kwargs: dict | None = None) -> pd.DataFrame:
+    if model_name == "bayes":
+        if groups is None:
+            raise ValueError("the bayes model needs groups")
+        return assess_bayes(long_df, groups, missing, end_year=end_year, profile=profile,
+                            bayes_kwargs=bayes_kwargs)
+    return assess(long_df, model_name, end_year=end_year, profile=profile)
+
+
 def covid_interp(long_df: pd.DataFrame, imputations: pd.DataFrame | None = None) -> pd.DataFrame:
     """Replace 2020 and 2021 by log-linear interpolation between observed 2019 and 2022.
 
@@ -96,12 +146,38 @@ def covid_interp(long_df: pd.DataFrame, imputations: pd.DataFrame | None = None)
 def run_assessments(long_df: pd.DataFrame, selection_path,
                     profile: DatasetProfile = PROFILES["who"],
                     nofill_df: pd.DataFrame | None = None,
-                    imputations: pd.DataFrame | None = None) -> dict[str, pd.DataFrame]:
+                    imputations: pd.DataFrame | None = None,
+                    main_model: str | None = None, groups: pd.Series | None = None,
+                    bayes_kwargs: dict | None = None) -> dict[str, pd.DataFrame]:
     """Main assessment (selected model) and sensitivity analyses, all without re-selection:
     second_best (the runner-up model), pre2020 (fit on data up to 2019 only), covid_interp
     (2020-21 replaced by interpolation between 2019 and 2022) and, given ``nofill_df``
-    (the dataset reloaded without gap filling), nofill."""
+    (the dataset reloaded without gap filling), nofill.
+
+    ``main_model`` overrides the model used for main, pre2020, covid_interp and nofill; the
+    pre-registered best model's main assessment is then kept as ``preregistered``."""
     best, second = read_selection(selection_path)
+    if main_model is None or main_model == best:
+        return _run_plain(long_df, best, second, profile, nofill_df, imputations)
+
+    def run(df, missing):
+        return assess_model(df, main_model, profile, groups, missing, bayes_kwargs=bayes_kwargs)
+
+    res = {
+        "main": run(long_df, imputations),
+        "second_best": assess_model(long_df, second, profile, groups, imputations,
+                                    bayes_kwargs=bayes_kwargs),
+        "pre2020": run(long_df[long_df.ds <= BASELINE_YEAR - 1], imputations),
+        "covid_interp": run(covid_interp(long_df, imputations), imputations),
+        "preregistered": assess_model(long_df, best, profile, groups, imputations,
+                                      bayes_kwargs=bayes_kwargs),
+    }
+    if nofill_df is not None:
+        res["nofill"] = run(nofill_df, None)
+    return res
+
+
+def _run_plain(long_df, best, second, profile, nofill_df, imputations):
     res = {
         "main": assess(long_df, best, profile=profile),
         "second_best": assess(long_df, second, profile=profile),
