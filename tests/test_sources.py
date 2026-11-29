@@ -105,9 +105,25 @@ def test_gbd_iso_map_real_wb():
         "Micronesia (Federated States of)": "FSM", "Congo": "COG",
         "Democratic Republic of the Congo": "COD", "Gambia": "GMB",
         "Bahamas": "BHS",
+        # GBD 2023 spellings that differ from the World Bank list
+        "Somalia": "SOM", "Puerto Rico": "PRI", "Nauru": "NRU",
+        "United States Virgin Islands": "VIR", "Taiwan": "TWN",
     }
     for name, code in expected.items():
         assert m.get(name) == code, name
+
+
+# Not World Bank economies; dropped on purpose.
+GBD_UNMAPPED_OK = {"Cook Islands", "Niue", "Tokelau"}
+
+
+def test_gbd_real_file_all_locations_mapped():
+    raw = REAL_WB.parent / "gbd2023_breast_female_asr.csv"
+    if not raw.exists():
+        pytest.skip("GBD raw file not present (manual download)")
+    m = gbd_iso_map(REAL_WB)
+    names = set(pd.read_csv(raw, usecols=["location_name"]).location_name)
+    assert sorted(names - set(m) - GBD_UNMAPPED_OK) == []
 
 
 REAL_RAW = REAL_WB.parent
