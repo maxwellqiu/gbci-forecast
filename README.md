@@ -95,7 +95,9 @@ retrospective samples):
 All three pass, so **`bayes` takes over as the main WHO model** (`main_model` = bayes).
 The ensemble remains the pre-registered selection and is reported as the `preregistered`
 sensitivity analysis. The MASE and coverage margins are large. The Brier margin is small
-(0.0018), and its bootstrap intervals overlap almost completely (below).
+(0.0018), and its bootstrap intervals overlap almost completely (below). Neither model's
+Brier score beats the trivial forecast that never predicts "on track": bayes's 0.1122 and
+the ensemble's 0.1140 are both above that forecast's 17/156 = 0.109 (T9 below).
 
 The decision is not robust to the choice of test origins (post hoc, for information only;
 `tables/T1b_takeover_by_origin_subset.csv`). The rule was re-applied with each test origin
@@ -162,6 +164,46 @@ from 0.910 to 0.919, and no country that is on track under any seed varies by mo
 0.021 (Georgia 2030). The count changes only
 for countries at the threshold: Israel in 2030 (0.503 with seed 42; 0.490 and 0.488) and
 Georgia in 2040 (0.517; 0.500 and 0.497).
+
+**Post-freeze sensitivity: long chains.** This analysis was **added after the freeze**. The
+author decided on it after seeing the convergence results above, and it does not change the
+main result or the takeover. `make longchain DATASET=who` refits the main WHO projection
+with 4 chains x (4000 warmup + 8000 samples), seed 42, every other setting frozen. All
+32,000 draws are used, with no thinning; the long fit took 560 s, and peak memory was
+6.2 GB. The same stage refits the main fit with the frozen settings, and that refit
+reproduces `T3_assessment_main.csv` exactly. Results are in `T3_bayes_longchain.csv`,
+`T3_bayes_longchain_counts.csv` and `T3_bayes_derived_rhat.csv`, and the diagnostics are in
+`bayes_diagnostics_project.csv` as `longchain`:
+
+| | Main fit (frozen) | Long chains |
+|---|---|---|
+| Max parameter R-hat | 1.137 (`sigma_slope[GEO]`) | 1.045 (`sigma_slope[GEO]`) |
+| Parameters with R-hat > 1.01 | 137 | 28 |
+| Divergent transitions | 0 | 2 |
+| Countries converged (per-country flag) | 2 of 62 | 45 of 62 |
+| On track 2030 / 2040 | 6 / 4 | 5 / 4 |
+| On track and converged 2030 / 2040 | 0 / 0 | 2 / 1 |
+| Countries with a derived-quantity R-hat > 1.01 | 2 | 0 |
+
+**The long chains still do not reach R-hat <= 1.01 everywhere, and they have 2 divergent
+transitions.** 17 countries still fail the per-country flag: Armenia, Croatia, Cuba,
+Georgia, Guatemala, Italy, Kazakhstan, Mauritius, Mexico, Moldova, North Macedonia, Poland,
+Romania, Slovakia, Thailand, Ukraine and Uruguay. Their worst R-hat is 1.045 (Georgia),
+and the median country max R-hat is 1.007. Three of the countries on track under the long
+fit are among them: Kazakhstan (1.023), Georgia (1.045) and Armenia (1.012). The on-track
+countries that converge are Switzerland and Denmark in 2030, and Denmark in 2040. One call
+changes: Israel's 2030 probability falls from 0.503 to 0.494. The 2040 calls are unchanged,
+and no probability moves by more than 0.014 (median 0.002).
+
+The derived quantities are the 2020 baseline level μ[c, 2020], the predicted log rate at
+2030 and 2040, and the log ratio of prediction to baseline that p_on_track thresholds.
+Their split R-hat over the 4 chains (`T3_bayes_derived_rhat.csv`) shows that the
+probabilities were already well estimated in the main fit. There only 2 countries exceed
+1.01, both in μ[c, 2020]: Georgia (1.024, ESS 145) and Croatia (1.012). The log ratios have
+R-hat <= 1.0082 for every country, with a minimum ESS of 852. With the long chains, every
+derived R-hat is <= 1.0054, with a minimum ESS of 1,535. The non-convergence sits mainly
+in the countries' variance parameters (`sigma_slope`, `sigma_level`) and the hierarchical
+scales, not in the quantities the on-track calls are computed from.
 
 **T1b: accuracy against the pre-registered models (WHO).** Test origins only
 (`tables/T1b_scores_test.csv`: h = 10, the 163 cells of the takeover comparison):
@@ -480,7 +522,7 @@ results may differ in the last digits across operating systems and CPUs. Outputs
 | `backtest` | `backtest_h10.csv` (all models; `backtest_h3.csv` for eurostat), `backtest_h15.csv` (long-horizon supplement, who only) |
 | `evaluate` | `tables/T1_scores.csv` (MAE, RMSE, sMAPE, MASE, 80/95% coverage at h = 1, 5, 10; eurostat h = 1, 2, 3), `tables/T2_dm.csv` (country-level Diebold–Mariano-type tests against the selected model and drift, with Holm-adjusted p), `tables/T4_hybrid.csv`, `tables/T5_long_h.csv`, `selection.json`; for h >= 10, the retrospective GBCI check `retro_probs.csv`, `tables/T9_retro_scores.csv`, `tables/T9b_retro_calibration.csv` |
 | `project` | `tables/T3_assessment_{main,second_best,pre2020,covid_interp,nofill}.csv`, `tables/T3b_sensitivity_agreement.csv`, `tables/T8_required_decline.csv`, `projection_main.csv` |
-| bayes (when in the model set) | backtest: `bayes_diagnostics.csv`; evaluate: `tables/T1b_scores_with_bayes.csv` (all origins, dev + test), `tables/T2b_dm_bayes.csv` (all origins), and for who `tables/T1b_scores_test.csv` (test origins, takeover cells), `tables/T1b_takeover_by_origin_subset.csv` and the `takeover` block in `selection.json`; project: `tables/T3_assessment_{bayes,preregistered}.csv` (bayes tables carry `max_rhat` and `bayes_converged` per country), `tables/T3_bayes_seed_sensitivity.csv` and `_counts.csv` (when bayes is the main model), `bayes_diagnostics_project.csv` |
+| bayes (when in the model set) | backtest: `bayes_diagnostics.csv`; evaluate: `tables/T1b_scores_with_bayes.csv` (all origins, dev + test), `tables/T2b_dm_bayes.csv` (all origins), and for who `tables/T1b_scores_test.csv` (test origins, takeover cells), `tables/T1b_takeover_by_origin_subset.csv` and the `takeover` block in `selection.json`; project: `tables/T3_assessment_{bayes,preregistered}.csv` (bayes tables carry `max_rhat` and `bayes_converged` per country), `tables/T3_bayes_seed_sensitivity.csv` and `_counts.csv` (when bayes is the main model), `bayes_diagnostics_project.csv`; `make longchain DATASET=who` (post-freeze, not part of `all`): `tables/T3_bayes_longchain.csv`, `_counts.csv`, `tables/T3_bayes_derived_rhat.csv` |
 | `report` | `figures/F1`–`F6` (trajectories, MASE by horizon, coverage, on-track probability by region, fan charts, sensitivity) |
 | every stage | `manifest.json` (git commit, snapshot sha256, Python and package versions) |
 
@@ -555,6 +597,7 @@ posterior draws and propagates the uncertainty of its 2020 baseline, so the Gaus
 approximation and the fixed baseline above apply only to the other models. Several bayes
 fits miss the convergence target, including the WHO test origin 2012 (R-hat 3.21) and the
 main WHO projection fit (R-hat 1.14). In that fit only 2 of 62 countries pass the
-per-country convergence flag, and no on-track country does; see the result summary. `src/gbci/config.py` and
+per-country convergence flag, and no on-track country does. A post-freeze refit with
+longer chains raises that count to 45 but still misses the target; see the result summary. `src/gbci/config.py` and
 `src/gbci/models/bayes.py` are frozen at the git tag `bayes-frozen`. Any edit to them,
 committed or not, makes the pipeline refuse to run bayes.
