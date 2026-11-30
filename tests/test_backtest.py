@@ -144,3 +144,85 @@ def test_imputed_test_rows_not_scored(synthetic_long):
     # and only its imputed test years are dropped.
     d = out[(out.unique_id == "DDD") & (out.origin == 2012)]
     assert sorted(d.ds) == [2013, 2014, 2017, 2018, 2019, 2020, 2021, 2022]
+
+
+# ---- Bayesian runner
+
+@pytest.fixture(scope="module")
+def bayes_out():
+    import warnings
+    from gbci.backtest import run_backtest_bayes
+    rng = np.random.default_rng(42)
+    spans = {"AAA": (1960, 2023), "BBB": (1960, 2018), "CCC": (1990, 2023), "DDD": (1985, 2022)}
+    parts = []
+    for uid, (a, b) in spans.items():
+        ds = np.arange(a, b + 1)
+        parts.append(pd.DataFrame({"unique_id": uid, "ds": ds,
+                                   "y": 5 - 0.015 * (ds - 1960) + rng.normal(0, 0.02, len(ds))}))
+    df = pd.concat(parts, ignore_index=True)
+    imp = _imp([("AAA", 2009, 2010)])
+    groups = pd.Series({"AAA": "r1", "BBB": "r1", "CCC": "r2", "DDD": "r2"})
+    kw = dict(num_warmup=150, num_samples=150, num_chains=1, window=None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = run_backtest_bayes(df, groups, (2008, 2010), 10, 20, imp, kw)
+    return df, imp, out
+
+
+def test_run_backtest_bayes_matches_folds(bayes_out):
+    df, imp, (rows, probs, diag) = bayes_out
+    ref = run_backtest(df, {"lv": last_value}, origins=(2008, 2010), min_train=20, imputations=imp)
+    assert list(rows.columns) == FC_COLS
+    assert (rows.model == "bayes").all()
+    assert set(zip(rows.unique_id, rows.origin)) == set(zip(ref.unique_id, ref.origin))
+    # imputed test year never scored; every other cell identical to the reference
+    assert set(zip(rows.unique_id, rows.origin, rows.h)) == set(zip(ref.unique_id, ref.origin, ref.h))
+    assert not ((rows.unique_id == "AAA") & (rows.ds == 2009)).any()
+    assert (rows.lo95 <= rows.hi95).all()
+
+
+def test_run_backtest_bayes_probs_and_diagnostics(bayes_out):
+    from gbci.retro import retro_samples
+    df, imp, (rows, probs, diag) = bayes_out
+    assert list(probs.columns) == ["unique_id", "origin", "model", "p"]
+    assert (probs.model == "bayes").all() and probs.p.between(0, 1).all()
+    samples = retro_samples(df, imp, rows, 10)
+    assert set(zip(probs.unique_id, probs.origin)) == set(zip(samples.unique_id, samples.origin))
+    assert "origin" in diag.columns and set(diag.origin) == {2008, 2010}
+    assert {"param", "rhat", "ess", "n_divergent"} <= set(diag.columns)
+
+
+def test_run_backtest_bayes_short_horizon_has_no_probs():
+    from gbci.backtest import run_backtest_bayes
+    import warnings
+    rng = np.random.default_rng(1)
+    ds = np.arange(1980, 2020)
+    df = pd.concat([pd.DataFrame({"unique_id": u, "ds": ds, "y": 5 - 0.01 * (ds - 1980) + rng.normal(0, .02, len(ds))})
+                    for u in ("AAA", "BBB")], ignore_index=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rows, probs, diag = run_backtest_bayes(
+            df, pd.Series({"AAA": "r", "BBB": "r"}), (2010,), 3, 20, None,
+            dict(num_warmup=100, num_samples=100, num_chains=1, window=None))
+    assert len(rows) == 6 and probs.empty
+    assert list(probs.columns) == ["unique_id", "origin", "model", "p"]
+
+
+def test_run_backtest_bayes_warns_with_origin(monkeypatch):
+    import gbci.backtest as B
+    import gbci.models.bayes as M
+    real = M.fit_bayes
+
+    def flagged(*a, **k):
+        fit = real(*a, **k)
+        fit.diagnostics.loc[0, "rhat"] = 1.5
+        fit.diagnostics["n_divergent"] = 3
+        return fit
+    monkeypatch.setattr(M, "fit_bayes", flagged)
+    rng = np.random.default_rng(1)
+    ds = np.arange(1980, 2020)
+    df = pd.concat([pd.DataFrame({"unique_id": u, "ds": ds, "y": 5 - 0.01 * (ds - 1980) + rng.normal(0, .02, len(ds))})
+                    for u in ("AAA", "BBB")], ignore_index=True)
+    with pytest.warns(UserWarning, match=r"2010.*1\.5.*3"):
+        B.run_backtest_bayes(df, pd.Series({"AAA": "r", "BBB": "r"}), (2010,), 3, 20, None,
+                             dict(num_warmup=100, num_samples=100, num_chains=1, window=None))

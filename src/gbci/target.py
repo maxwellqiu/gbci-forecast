@@ -1,4 +1,5 @@
 """GBCI target (-2.5%/year): target ratio and on-track probability."""
+import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
@@ -19,3 +20,13 @@ def prob_below(mean_log, lo95_log, hi95_log, threshold_log) -> float:
     if sigma <= 0:
         return 1.0 if mean_log < threshold_log else 0.0
     return float(norm.cdf((threshold_log - mean_log) / sigma))
+
+
+def prob_below_draws(draws, threshold) -> float:
+    """Mean of ``draws <= threshold`` (threshold scalar or per draw); NaN draws are ignored."""
+    d = np.asarray(draws, dtype=float)
+    t = np.broadcast_to(np.asarray(threshold, dtype=float), d.shape)
+    ok = ~np.isnan(d)
+    if not ok.any():
+        return float("nan")
+    return float(np.mean(d[ok] <= t[ok]))

@@ -10,7 +10,8 @@ from pathlib import Path
 from gbci.config import DATA_RAW, SNAPSHOTS
 from gbci.sources import GBD_FILE
 
-PACKAGES = ("pandas", "numpy", "scipy", "statsforecast", "mlforecast", "lightgbm", "torch")
+PACKAGES = ("pandas", "numpy", "scipy", "statsforecast", "mlforecast", "lightgbm", "torch",
+            "numpyro", "jax", "jaxlib")
 DATASET_SNAPSHOTS = {"who": ("owid", "wb"), "eurostat": ("eurostat", "wb"), "gbd": ("wb",)}
 REPO = Path(__file__).resolve().parents[2]
 
@@ -60,8 +61,9 @@ def snapshot_files(dataset: str | None, raw_dir: Path = DATA_RAW) -> dict[str, P
 
 
 def update_manifest(out_dir: Path, stage: str, dataset: str | None,
-                    raw_dir: Path = DATA_RAW) -> Path:
-    """Create or update ``out_dir/manifest.json`` after ``stage`` finished."""
+                    raw_dir: Path = DATA_RAW, extra: dict | None = None) -> Path:
+    """Create or update ``out_dir/manifest.json`` after ``stage`` finished; ``extra`` (e.g.
+    the ``bayes_freeze`` record) is added to that stage's entry."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "manifest.json"
@@ -71,7 +73,7 @@ def update_manifest(out_dir: Path, stage: str, dataset: str | None,
              for k, p in snapshot_files(dataset, raw_dir).items()}
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     stages = man.get("stages", {})
-    stages[stage] = {"finished_utc": now, "git_sha": sha, "git_dirty": dirty}
+    stages[stage] = {"finished_utc": now, "git_sha": sha, "git_dirty": dirty, **(extra or {})}
     man.update(dataset=dataset, git_sha=sha, git_dirty=dirty, snapshots=snaps,
                python=platform.python_version(), platform=platform.platform(),
                packages=_versions(), stages=stages)

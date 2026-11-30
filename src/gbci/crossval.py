@@ -73,7 +73,10 @@ SAME_MODEL_COLS = ["model", "year", "n_countries", "pearson_r", "kappa", "frac_s
                    "on_track_who", "on_track_gbd", "median_ratio_who", "median_ratio_gbd"]
 
 
-def same_model_comparison(long_by_ds: dict[str, pd.DataFrame], models, year: int = 2040
+def same_model_comparison(long_by_ds: dict[str, pd.DataFrame], models, year: int = 2040,
+                          groups_by_ds: dict[str, pd.Series] | None = None,
+                          missing_by_ds: dict[str, pd.DataFrame | None] | None = None,
+                          diagnostics: list | None = None,
                           ) -> tuple[pd.DataFrame, dict[tuple[str, str], pd.DataFrame]]:
     """Post-hoc (not pre-registered): WHO vs GBD on-track agreement with the model held fixed.
 
@@ -82,8 +85,14 @@ def same_model_comparison(long_by_ds: dict[str, pd.DataFrame], models, year: int
     only the data source differs (global models are also trained on the same country pool).
     ``median_ratio_*`` is the median of projected rate / 2020 baseline at ``year``.
     Returns the table and the assessments keyed by ``(model, dataset)``.
+
+    ``groups_by_ds`` (unique_id -> region) and ``missing_by_ds`` (imputed unique_id, ds rows)
+    are passed per dataset to ``assess_model``; only ``bayes`` uses them (and needs groups).
+    Bayesian fit diagnostics go to ``diagnostics`` with analysis "T7b <dataset>".
     """
-    from gbci.project import assess  # project imports this module
+    from gbci.project import assess_model  # project imports this module
+
+    groups_by_ds, missing_by_ds = groups_by_ds or {}, missing_by_ds or {}
 
     who, gbd = long_by_ds["who"], long_by_ds["gbd"]
     shared = sorted(set(who.unique_id) & set(gbd.unique_id))
@@ -95,7 +104,9 @@ def same_model_comparison(long_by_ds: dict[str, pd.DataFrame], models, year: int
         res = {}
         for ds, long_df in (("who", who), ("gbd", gbd)):
             sub = long_df[long_df.unique_id.isin(shared)].reset_index(drop=True)
-            res[ds] = assessed[(m, ds)] = assess(sub, m, profile=PROFILES[ds])
+            res[ds] = assessed[(m, ds)] = assess_model(
+                sub, m, PROFILES[ds], groups=groups_by_ds.get(ds), missing=missing_by_ds.get(ds),
+                diagnostics=diagnostics, analysis=f"T7b {ds}")
         row = dict(model=m, year=year, **assessment_agreement(res["who"], res["gbd"], year))
         for ds, t in res.items():
             t = t[t.year == year]

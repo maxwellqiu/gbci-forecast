@@ -1,0 +1,73 @@
+{
+  "tag": "f6_W20_ss025_ta95_td12",
+  "window": 20,
+  "kw": {
+    "window": 20,
+    "num_warmup": 1000,
+    "num_samples": 1000,
+    "target_accept_prob": 0.95,
+    "max_tree_depth": 12
+  },
+  "patch": {
+    "_SIGMA_SCALE": {
+      "obs": 0.5,
+      "level": 0.5,
+      "slope": 0.25
+    }
+  },
+  "origins": [
+    2004,
+    2006
+  ],
+  "settings": {
+    "window": 20,
+    "num_warmup": 1000,
+    "num_samples": 1000,
+    "num_chains": 4,
+    "rhat_max": 1.01,
+    "target_accept_prob": 0.95,
+    "max_tree_depth": 12
+  },
+  "mase_h10": {
+    "bayes": 1.8814552617807139,
+    "ensemble": 3.12715420545453
+  },
+  "cov95_h10": {
+    "bayes": 0.990990990990991,
+    "ensemble": 0.990990990990991
+  },
+  "cov80_h10": {
+    "bayes": 0.918918918918919,
+    "ensemble": 0.8198198198198198
+  },
+  "n_h10": 111,
+  "brier_dev": {
+    "bayes": 0.08829083936915887,
+    "ensemble": 0.08958437977448852
+  },
+  "n_retro": {
+    "bayes": 107,
+    "ensemble": 107
+  },
+  "per_origin": {
+    "2004": {
+      "max_rhat": 1.0128860838589544,
+      "worst": "sigma_level[ISL]",
+      "min_ess": 326.9884165527656,
+      "worst_ess": "tau_beta",
+      "divergences": 2,
+      "n_rhat_gt_101": 1,
+      "seconds": 227.2
+    },
+    "2006": {
+      "max_rhat": 1.0161582423727724,
+      "worst": "beta[UKR]",
+      "min_ess": 166.8133763046595,
+      "worst_ess": "tau_beta",
+      "divergences": 0,
+      "n_rhat_gt_101": 5,
+      "seconds": 224.2
+    }
+  },
+  "wall_s": 451.5
+}
