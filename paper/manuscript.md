@@ -884,6 +884,42 @@ slopes and the distributions of noise scales, and it gave the highest WHO–GBD 
 of the three models compared. It still did not produce the same calls on the two
 sources. Studies that use pooled models for GBCI monitoring should report the pool.
 
+## What the convergence failures mean for the conclusions
+
+Several fits of the proposed model missed the convergence target, and in the main WHO fit
+none of the on-track countries met the per-country flag (Table 6). A reader should
+therefore ask which conclusions depend on a well-explored posterior. We separate three.
+
+The aggregate conclusion, that most countries are off track, does not depend on the
+proposed model. The pre-registered ensemble gave 5 countries on track for 2030 and 2 for
+2040, ETS gave 7 and 7, and the required-decline comparison uses the model only through the
+2020 baseline (Table 8, Fig 8). The baseline level $\mu_{c,2020}$ had R-hat above 1.01 for 2
+countries in the main fit (at most 1.024) and for none with longer chains.
+
+The per-country probabilities do depend on the proposed model, and here the question is
+whether Monte Carlo error is large enough to change them. The parameters that mixed worst
+were the noise scales of a few countries, mainly the slope-noise scale of Georgia and
+Thailand; in a short series, level noise and slope noise can partly substitute for each
+other, so these scales are weakly identified. They set the width of the forecast
+distribution and so affect the probabilities. We measured that effect directly rather than
+inferring it from R-hat. Across three seeds, no on-track probability moved by more than
+0.021, and with chains four times longer no probability moved by more than 0.014 (median
+0.002). These changes are smaller than the distance from the 0.5 threshold for every
+on-track country except Israel (2030) and Georgia (2040), whose calls changed between runs
+and should be read as undetermined. The longer chains brought 45 of 62 countries to the
+per-country flag, including Switzerland and Denmark, but Kazakhstan, Georgia and Armenia
+still did not meet it. Agreement between runs does not prove that the sampler explored the
+whole posterior: chains that share a mode would also agree. It does show that the reported
+probabilities are not an artefact of a particular run.
+
+The takeover decision is the most exposed. The fit at the 2012 test origin did not
+converge (effective sample size 2), and its point forecasts entered the comparison.
+Leaving that origin out did not change the decision, but leaving out 2008 did (Table 4),
+so the choice of main model rests on narrow ground for reasons that include, but are not
+limited to, convergence. For this reason we report the pre-registered ensemble alongside
+the proposed model throughout, and the conclusions above that matter for GBCI monitoring
+hold with either.
+
 ## Implications for GBCI monitoring
 
 Four practical points follow. First, linear extrapolation of the log rate should not be
@@ -929,7 +965,8 @@ per-country flag, and none of the on-track countries did. The baseline level
 $\mu_{c,2020}$ had R-hat above 1.01 for 2 countries in that fit and for none with longer
 chains, and the longer chains changed one on-track call (Israel 2030, with a probability
 of about 0.5). The longer chains still left 28 parameters above 1.01 and 2 divergent
-transitions, and they were run after the convergence results were seen. Every Eurostat fit
+transitions, and they were run after the convergence results were seen (see the
+Discussion section on convergence). Every Eurostat fit
 had divergent transitions. Convergence diagnostics of predicted rates are not informative
 here, because the predictions include independent observation noise that makes chains
 look alike, so we did not use them as evidence of convergence.
