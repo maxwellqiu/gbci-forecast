@@ -162,6 +162,9 @@ whether the model ranking and the target assessment depend on the data source.
 All raw files are pinned by date and SHA-256 checksum, and every pipeline stage records
 the code commit, checksums and package versions (`manifest.json`).
 
+**Ethics statement.** The study used only publicly available, aggregated national
+statistics with no individual-level data, so ethics approval and consent were not required.
+
 ## Pre-registered forecasting models
 
 All models were fitted to the natural logarithm of the rate; forecasts and intervals were

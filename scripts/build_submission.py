@@ -5,6 +5,7 @@ Writes into submission/ (git-ignored):
                    embedded (captions only); drafting notes and source notes removed
   Fig1.tif ...     figures in order of first citation, RGB, LZW, 300 dpi, checked against
                    the PLOS size limits (789-2250 px wide, at most 2625 px high)
+  Cover_Letter.docx
   S1_File.docx     development log of the proposed model
   S1_Table.xlsx .. supporting tables, one sheet per source table
 
@@ -219,6 +220,8 @@ def main() -> None:
     add_line_and_page_numbers(doc)
     lines = [f"Manuscript.docx  abstract {words} words"]
     lines += write_figures(figs)
+    pandoc(PAPER / "cover_letter.md", OUT / "Cover_Letter.docx")
+    lines.append("Cover_Letter.docx  <- paper/cover_letter.md (fill in the date first)")
     pandoc(ROOT / "docs/bayes-dev-log.md", OUT / "S1_File.docx")
     lines.append("S1_File.docx  <- docs/bayes-dev-log.md")
     lines += write_s_tables()
