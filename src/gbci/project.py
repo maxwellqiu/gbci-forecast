@@ -302,12 +302,36 @@ def _run_plain(long_df, best, second, profile, nofill_df, imputations):
     res = {
         "main": assess(long_df, best, profile=profile),
         "second_best": assess(long_df, second, profile=profile),
-        "pre2020": assess(long_df[long_df.ds <= BASELINE_YEAR - 1], best, profile=profile),
-        "covid_interp": assess(covid_interp(long_df, imputations), best, profile=profile),
+    }
+    res.update(_plain_sensitivity(long_df, best, profile, nofill_df, imputations))
+    return res
+
+
+def _plain_sensitivity(long_df, model, profile, nofill_df, imputations) -> dict[str, pd.DataFrame]:
+    """pre2020, covid_interp and (given ``nofill_df``) nofill with a non-Bayesian model."""
+    res = {
+        "pre2020": assess(long_df[long_df.ds <= BASELINE_YEAR - 1], model, profile=profile),
+        "covid_interp": assess(covid_interp(long_df, imputations), model, profile=profile),
     }
     if nofill_df is not None:
-        res["nofill"] = assess(nofill_df, best, profile=profile)
+        res["nofill"] = assess(nofill_df, model, profile=profile)
     return res
+
+
+def preregistered_sensitivity(long_df: pd.DataFrame, res: dict[str, pd.DataFrame], best: str,
+                              profile: DatasetProfile = PROFILES["who"],
+                              nofill_df: pd.DataFrame | None = None,
+                              imputations: pd.DataFrame | None = None
+                              ) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
+    """After a takeover, the pre-registered model's own sensitivity analyses, computed as the
+    run without a takeover computes them (``_run_plain``): pre2020, covid_interp and nofill
+    with ``best``, and their agreement with ``res['preregistered']`` (the pre-registered main
+    assessment), together with ``res['second_best']``, in the layout of that run's
+    T3b_sensitivity_agreement. Returns (tables, agreement)."""
+    tables = _plain_sensitivity(long_df, best, profile, nofill_df, imputations)
+    agree = sensitivity_agreement({"main": res["preregistered"],
+                                   "second_best": res["second_best"], **tables})
+    return tables, agree
 
 
 AGREEMENT_COLS = ["analysis", "year", "n_countries", "on_track_main", "on_track_alt",

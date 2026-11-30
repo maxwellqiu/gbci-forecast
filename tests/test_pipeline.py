@@ -636,6 +636,61 @@ def test_check_reproduction_tolerances_and_bayes_rows(tmp_path):
     assert _repro(tmp_path / "old", tmp_path / "new")[0] == 1
 
 
+def _t3_tables(d, prefix_main="T3_assessment_main", prefix="T3_assessment_",
+               agree="T3b_sensitivity_agreement.csv", model="naive"):
+    t = d / "tables"
+    rows = [dict(unique_id=u, model=model, year=y, baseline_rate=10.0, target_rate=7.0,
+                 y_hat_rate=9.0, lo95_rate=8.0, hi95_rate=11.0, p_on_track=0.2)
+            for u in ("AAA", "BBB") for y in (2030, 2040)]
+    pd.DataFrame(rows).to_csv(t / f"{prefix_main}.csv", index=False)
+    for name in ("pre2020", "covid_interp", "nofill"):
+        pd.DataFrame(rows).to_csv(t / f"{prefix}{name}.csv", index=False)
+    sb = [dict(r, model="mlp") for r in rows]
+    pd.DataFrame(sb).to_csv(t / "T3_assessment_second_best.csv", index=False)
+    ag = [dict(analysis=a, year=y, n_countries=2, on_track_main=0, on_track_alt=0,
+               on_track_main_kept=0, frac_same_class=1.0, kappa=float("nan"), pearson_r=1.0,
+               calls_changed=float("nan"), main_on_track_missing=float("nan"))
+          for a in ("second_best", "pre2020", "covid_interp", "nofill") for y in (2030, 2040)]
+    pd.DataFrame(ag).to_csv(t / agree, index=False)
+
+
+def test_check_reproduction_t3_without_takeover(tmp_path):
+    old = _repro_dir(tmp_path / "old")
+    new = _repro_dir(tmp_path / "new")
+    _t3_tables(old)
+    _t3_tables(new)
+    p = new / "tables" / "T3b_sensitivity_agreement.csv"  # a bayes row in new is ignored
+    ag = pd.read_csv(p)
+    pd.concat([ag, ag.iloc[[0]].assign(analysis="bayes", kappa=0.3)]).to_csv(p, index=False)
+    code, out = _repro(tmp_path / "old", tmp_path / "new")
+    assert code == 0, out
+    _edit_csv(new / "tables" / "T3_assessment_pre2020.csv", lambda d: d.unique_id == "AAA",
+              "p_on_track", 1e-6)
+    code, out = _repro(tmp_path / "old", tmp_path / "new")
+    assert code == 1 and "T3_assessment_pre2020" in out
+
+
+def test_check_reproduction_t3_after_takeover(tmp_path):
+    old = _repro_dir(tmp_path / "old")
+    new = _repro_dir(tmp_path / "new")
+    _t3_tables(old)
+    # takeover: the main tables hold bayes; the pre-registered model's are renamed
+    (new / "selection.json").write_text(json.dumps(
+        {"best": "naive", "second": "mlp", "h": 10, "main_model": "bayes"}))
+    _t3_tables(new, prefix_main="T3_assessment_preregistered", prefix="T3_preregistered_",
+               agree="T3b_preregistered_agreement.csv")
+    _t3_tables(new, model="bayes", agree="T3b_sensitivity_agreement.csv")  # bayes main tables
+    code, out = _repro(tmp_path / "old", tmp_path / "new")
+    assert code == 0, out
+    _edit_csv(new / "tables" / "T3b_preregistered_agreement.csv",
+              lambda d: d.analysis == "pre2020", "pearson_r", -0.5)
+    code, out = _repro(tmp_path / "old", tmp_path / "new")
+    assert code == 1 and "T3b_preregistered_agreement" in out
+    (new / "tables" / "T3_preregistered_nofill.csv").unlink()
+    code, out = _repro(tmp_path / "old", tmp_path / "new")
+    assert code == 1 and "T3_preregistered_nofill.csv: missing" in out
+
+
 def test_check_reproduction_selection_and_missing_files(tmp_path):
     _repro_dir(tmp_path / "old")
     new = _repro_dir(tmp_path / "new")
@@ -651,6 +706,30 @@ def test_check_reproduction_selection_and_missing_files(tmp_path):
     df = pd.read_csv(p)
     df[~((df.model == "naive") & (df.h == 1))].to_csv(p, index=False)
     assert _repro(tmp_path / "old", tmp_path / "new3")[0] == 1
+
+
+def test_takeover_keeps_preregistered_sensitivity(bayes_runs):
+    """After a takeover the pre-registered model's sensitivity analyses are still written,
+    identical to the run without a takeover (``a``: same backtest, main model = best)."""
+    c, a = bayes_runs["c"], bayes_runs["a"]
+    tc, ta = c / "tables", a / "tables"
+    read = dict(dtype={"unique_id": str})
+    for name in ("pre2020", "covid_interp", "nofill"):
+        pd.testing.assert_frame_equal(pd.read_csv(tc / f"T3_preregistered_{name}.csv", **read),
+                                      pd.read_csv(ta / f"T3_assessment_{name}.csv", **read),
+                                      check_exact=True)
+        assert not (ta / f"T3_preregistered_{name}.csv").exists()
+    pd.testing.assert_frame_equal(pd.read_csv(tc / "T3_assessment_preregistered.csv", **read),
+                                  pd.read_csv(ta / "T3_assessment_main.csv", **read),
+                                  check_exact=True)
+    ag_c = pd.read_csv(tc / "T3b_preregistered_agreement.csv")
+    ag_a = pd.read_csv(ta / "T3b_sensitivity_agreement.csv")
+    pd.testing.assert_frame_equal(ag_c, ag_a[ag_a.analysis != "bayes"].reset_index(drop=True))
+    assert not (ta / "T3b_preregistered_agreement.csv").exists()
+    # the reproduction check compares them: a plays the pre-bayes archive, c the takeover run
+    code, out = _repro(bayes_runs["root"] / "a", bayes_runs["root"] / "c")
+    assert code == 0, out
+    assert "T3_preregistered_pre2020" in out and "T3_assessment_preregistered" in out
 
 
 def test_f1_labels_main_model_after_takeover(bayes_runs, monkeypatch):

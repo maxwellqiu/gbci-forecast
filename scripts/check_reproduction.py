@@ -10,7 +10,15 @@ selection.json), compares with NEW_DIR/<dataset>/:
   * tables/T1_scores.csv, matched on (model, h);
   * tables/T2_dm.csv: rows where neither model nor reference is bayes, matched on
     (h, model, reference, loss);
-  * selection.json: best and second.
+  * selection.json: best and second;
+  * the pre-registered GBCI assessments, when OLD_DIR has them: tables/T3_assessment_{main,
+    second_best,pre2020,covid_interp,nofill}.csv, matched on (unique_id, year, model), and
+    tables/T3b_sensitivity_agreement.csv, matched on (analysis, year), its "bayes" rows dropped.
+    If NEW_DIR's selection.json names a main_model other than best (a takeover), the new
+    run's main tables hold that model, so the old tables are compared with the pre-registered
+    model's tables instead: main with T3_assessment_preregistered.csv, pre2020/covid_interp/
+    nofill with T3_preregistered_<name>.csv and the agreement table with
+    T3b_preregistered_agreement.csv. second_best keeps its name.
 
 Numbers must agree within an absolute tolerance of 1e-9, or 1e-6 for rows involving hybrid
 or mlp (possible last-digit differences across platforms). In T2, p_t_holm also gets 1e-6
@@ -128,7 +136,43 @@ def compare_dataset(old: Path, new: Path) -> list[str]:
             for k in ("best", "second"):
                 if so.get(k) != sn.get(k):
                     out.append(f"{ds}/selection.json: {k} old={so.get(k)!r} new={sn.get(k)!r}")
+    for rel_old, rel_new, keys, model_cols in t3_pairs(new):
+        if not (old / rel_old).exists():
+            continue
+        if not (new / rel_new).exists():
+            out.append(f"{ds}/{rel_new}: missing in {new}")
+            continue
+        out += compare_frames(_read(old / rel_old), _read(new / rel_new), keys, model_cols,
+                              f"{ds}/{rel_old} vs {rel_new}")
     return out
+
+
+def takeover(new: Path) -> bool:
+    """True if NEW's selection.json names a main_model other than the pre-registered best."""
+    p = new / "selection.json"
+    if not p.exists():
+        return False
+    sel = json.loads(p.read_text())
+    return sel.get("main_model", sel.get("best")) != sel.get("best")
+
+
+def t3_pairs(new: Path) -> list[tuple[str, str, list[str], list[str]]]:
+    """(old file, new file, keys, model columns) for the pre-registered GBCI assessments."""
+    t = "tables/"
+    moved = takeover(new)
+    pairs = [(t + "T3_assessment_main.csv",
+              t + ("T3_assessment_preregistered.csv" if moved else "T3_assessment_main.csv")),
+             (t + "T3_assessment_second_best.csv", t + "T3_assessment_second_best.csv")]
+    for name in ("pre2020", "covid_interp", "nofill"):
+        pairs.append((t + f"T3_assessment_{name}.csv",
+                      t + (f"T3_preregistered_{name}.csv" if moved
+                           else f"T3_assessment_{name}.csv")))
+    rows = [(o, n, ["unique_id", "year", "model"], ["model"]) for o, n in pairs]
+    rows.append((t + "T3b_sensitivity_agreement.csv",
+                 t + ("T3b_preregistered_agreement.csv" if moved
+                      else "T3b_sensitivity_agreement.csv"),
+                 ["analysis", "year"], ["analysis"]))
+    return rows
 
 
 def dataset_dirs(root: Path) -> list[Path]:
@@ -154,6 +198,10 @@ def main(argv=None) -> int:
     for d in dirs:
         found = compare_dataset(d, new_root / d.name)
         print(f"{d.name}: {'OK' if not found else f'{len(found)} difference line(s)'}")
+        t3 = [f"{Path(o).name} vs {Path(n).name}" for o, n, _, _ in t3_pairs(new_root / d.name)
+              if (d / o).exists()]
+        if t3:
+            print(f"  GBCI assessments compared: {'; '.join(t3)}")
         diffs += found
     for line in diffs:
         print(line)

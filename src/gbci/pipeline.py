@@ -48,8 +48,8 @@ from gbci.evaluate import (
 from gbci.models.ensemble import add_ensemble
 from gbci.models.registry import get_forecaster
 from gbci.project import (
-    assess_bayes, bayes_seed_sensitivity, longchain_comparison, project, run_assessments,
-    sensitivity_agreement,
+    assess_bayes, bayes_seed_sensitivity, longchain_comparison, preregistered_sensitivity,
+    project, run_assessments, sensitivity_agreement,
 )
 from gbci.manifest import REPO, update_manifest
 from gbci.retro import retro_calibration, retro_probs_gaussian, retro_samples, retro_scores
@@ -606,6 +606,16 @@ def stage_project(run: Run) -> dict | None:
                                     bayes_kwargs=kw, diagnostics=diags, analysis="bayes")
     for name, df in res.items():
         _write(df, run.tables / f"T3_assessment_{name}.csv")
+    pre_agree = None
+    for f in run.tables.glob("T3_preregistered_*.csv"):  # stale files from an earlier takeover
+        f.unlink()
+    (run.tables / "T3b_preregistered_agreement.csv").unlink(missing_ok=True)
+    if "preregistered" in res:  # takeover: keep the pre-registered model's sensitivity analyses
+        pre_tabs, pre_agree = preregistered_sensitivity(long_df, res, best, run.profile,
+                                                        nofill_df=nofill, imputations=imp)
+        for name, df in pre_tabs.items():
+            _write(df, run.tables / f"T3_preregistered_{name}.csv")
+        _write(pre_agree, run.tables / "T3b_preregistered_agreement.csv")
     seed_counts = None
     if main_model == "bayes":  # Monte Carlo sensitivity of the main bayes assessment
         per, seed_counts = bayes_seed_sensitivity(long_df, groups, imp, res["main"], run.profile,
@@ -631,6 +641,11 @@ def stage_project(run: Run) -> dict | None:
     for r in agree.itertuples():
         print(f"  {r.analysis} {r.year}: {r.on_track_alt} on track (main {r.on_track_main}), "
               f"same call {r.frac_same_class:.0%}, kappa {r.kappa:.2f}, n={r.n_countries}")
+    if pre_agree is not None:
+        for r in pre_agree.itertuples():
+            print(f"  pre-registered {best}, {r.analysis} {r.year}: {r.on_track_alt} on track "
+                  f"({best} {r.on_track_main}), same call {r.frac_same_class:.0%}, "
+                  f"kappa {r.kappa:.2f}, n={r.n_countries}")
     if seed_counts is not None:
         for r in seed_counts.itertuples():
             print(f"  bayes seed {r.seed} {r.year}: {r.on_track} on track; converged countries "

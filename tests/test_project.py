@@ -214,6 +214,29 @@ def test_run_assessments_main_model_override(synthetic_long, make_stub, tmp_path
     assert "preregistered" not in res2
 
 
+def test_preregistered_sensitivity_matches_pre_takeover_run(synthetic_long, make_stub, tmp_path,
+                                                            monkeypatch):
+    """After a takeover, the pre-registered model's pre2020/covid_interp/nofill assessments
+    and their agreement table are computed exactly as the run without a takeover did."""
+    monkeypatch.setattr(P, "get_forecaster", lambda name, profile=None: make_stub())
+    sel = tmp_path / "sel.json"
+    write_selection(sel, "naive", "drift", pd.DataFrame([{"model": "naive"}]))
+    nofill = synthetic_long[synthetic_long.unique_id != "CCC"]
+    plain = P.run_assessments(synthetic_long, sel, nofill_df=nofill)
+    res = P.run_assessments(synthetic_long, sel, nofill_df=nofill, main_model="drift")
+    tables, agree = P.preregistered_sensitivity(synthetic_long, res, "naive",
+                                                nofill_df=nofill)
+    assert list(tables) == ["pre2020", "covid_interp", "nofill"]
+    for k, df in tables.items():
+        assert df.model.unique().tolist() == ["naive"], k
+        pd.testing.assert_frame_equal(df, plain[k], check_exact=True)
+    pd.testing.assert_frame_equal(res["preregistered"], plain["main"], check_exact=True)
+    pd.testing.assert_frame_equal(agree, P.sensitivity_agreement(plain), check_exact=True)
+    assert list(agree.analysis.unique()) == ["second_best", "pre2020", "covid_interp", "nofill"]
+    tables2, _ = P.preregistered_sensitivity(synthetic_long, res, "naive")
+    assert list(tables2) == ["pre2020", "covid_interp"]  # no nofill data, no nofill table
+
+
 # ---------------------------------------------------------------- convergence flag, seeds
 
 def _diag(rows):
