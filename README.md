@@ -197,13 +197,15 @@ and no probability moves by more than 0.014 (median 0.002).
 
 The derived quantities are the 2020 baseline level μ[c, 2020], the predicted log rate at
 2030 and 2040, and the log ratio of prediction to baseline that p_on_track thresholds.
-Their split R-hat over the 4 chains (`T3_bayes_derived_rhat.csv`) shows that the
-probabilities were already well estimated in the main fit. There only 2 countries exceed
-1.01, both in μ[c, 2020]: Georgia (1.024, ESS 145) and Croatia (1.012). The log ratios have
-R-hat <= 1.0082 for every country, with a minimum ESS of 852. With the long chains, every
-derived R-hat is <= 1.0054, with a minimum ESS of 1,535. The non-convergence sits mainly
-in the countries' variance parameters (`sigma_slope`, `sigma_level`) and the hierarchical
-scales, not in the quantities the on-track calls are computed from.
+Their split R-hat over the 4 chains is in `T3_bayes_derived_rhat.csv`. The informative one
+is the baseline level μ[c, 2020]: in the main fit it has R-hat > 1.01 for 2 countries,
+Georgia (1.024, ESS 145) and Croatia (1.012), and with the long chains for none (all
+<= 1.0054, minimum ESS 1,535). The R-hat of the predicted 2030/2040 log rates and of the
+log ratios (main fit: <= 1.0082 for every country, minimum ESS 852) is not good evidence of
+convergence, because these quantities include independent predictive noise, which makes
+the chains look alike. The on-track calls changed for 1 country with the long chains
+(Israel 2030, p of about 0.5, above). The worst parameter R-hat values are in countries'
+noise scales (`sigma_slope`, `sigma_level`) and the hierarchical scales.
 
 **T1b: accuracy against the pre-registered models (WHO).** Test origins only
 (`tables/T1b_scores_test.csv`: h = 10, the 163 cells of the takeover comparison):
