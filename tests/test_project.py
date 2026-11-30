@@ -177,7 +177,7 @@ def groups4():
 
 def test_assess_bayes_columns_and_years(synthetic_long, groups4, bayes_kwargs):
     out = P.assess_bayes(synthetic_long, groups4, bayes_kwargs=bayes_kwargs)
-    assert list(out.columns) == P.COLS
+    assert list(out.columns) == P.BAYES_COLS
     assert set(out.unique_id) == set("AAA BBB CCC DDD".split())
     for u in out.unique_id.unique():
         assert sorted(out[out.unique_id == u].year) == [2030, 2040]
@@ -212,3 +212,52 @@ def test_run_assessments_main_model_override(synthetic_long, make_stub, tmp_path
     assert res["second_best"].model.unique().tolist() == ["drift"]
     res2 = P.run_assessments(synthetic_long, sel)
     assert "preregistered" not in res2
+
+
+# ---------------------------------------------------------------- convergence flag, seeds
+
+def _diag(rows):
+    return pd.DataFrame(rows, columns=["param", "rhat", "ess", "n_divergent"])
+
+
+def test_country_convergence_uses_country_indexed_params_only():
+    d = _diag([("tau_beta", 1.5, 10, 0), ("m[AAA]", 1.5, 10, 0),  # global / region: ignored
+               ("beta[AAA]", 1.002, 900, 0), ("sigma_slope[AAA]", 1.009, 900, 0),
+               ("beta[BBB]", 1.004, 900, 0), ("mu_last[BBB]", 1.02, 900, 0),
+               ("beta[CCC]", np.nan, 900, 0)])
+    c = P.country_convergence(d, ["AAA", "BBB", "CCC"], rhat_max=1.01, num_chains=4)
+    c = c.set_index("unique_id")
+    assert c.loc["AAA", "max_rhat"] == pytest.approx(1.009) and bool(c.loc["AAA", "bayes_converged"])
+    assert c.loc["BBB", "max_rhat"] == pytest.approx(1.02) and not c.loc["BBB", "bayes_converged"]
+    assert not c.loc["CCC", "bayes_converged"]  # NaN R-hat with several chains: not converged
+    one = P.country_convergence(d, ["CCC"], rhat_max=1.01, num_chains=1).set_index("unique_id")
+    assert bool(one.loc["CCC", "bayes_converged"])  # R-hat undefined with one chain
+
+
+def test_assess_bayes_adds_convergence_columns(synthetic_long, groups4, bayes_kwargs):
+    diags = []
+    out = P.assess_bayes(synthetic_long, groups4, bayes_kwargs=bayes_kwargs, diagnostics=diags)
+    assert {"max_rhat", "bayes_converged"} <= set(out.columns)
+    expect = P.country_convergence(diags[0], sorted(groups4.index), 1.01, 1).set_index("unique_id")
+    got = out.drop_duplicates("unique_id").set_index("unique_id")
+    assert (got.bayes_converged == expect.bayes_converged.reindex(got.index)).all()
+
+
+def test_bayes_seed_sensitivity(synthetic_long, groups4, bayes_kwargs):
+    diags = []
+    main = P.assess_bayes(synthetic_long, groups4, bayes_kwargs=bayes_kwargs)
+    per, counts = P.bayes_seed_sensitivity(synthetic_long, groups4, None, main,
+                                           bayes_kwargs=bayes_kwargs, seeds=(1, 2),
+                                           diagnostics=diags)
+    assert set(per.seed) == {42, 1, 2} and set(per.year) == {2030, 2040}
+    assert {"unique_id", "year", "seed", "p_on_track", "on_track", "bayes_converged",
+            "max_rhat"} <= set(per.columns)
+    m42 = per[per.seed == 42].set_index(["unique_id", "year"]).p_on_track
+    assert (m42 == main.set_index(["unique_id", "year"]).p_on_track).all()  # seed 42 = main, no refit
+    assert {d.analysis.iloc[0] for d in diags} == {"seed1", "seed2"}
+    assert list(counts.columns) == P.SEED_COUNT_COLS
+    assert len(counts) == 6
+    r = counts.set_index(["seed", "year"]).loc[(1, 2030)]
+    s1 = per[(per.seed == 1) & (per.year == 2030)]
+    assert r.on_track == int((s1.p_on_track >= 0.5).sum()) and r.n_countries == 4
+    assert r.on_track_converged == int(((s1.p_on_track >= 0.5) & s1.bayes_converged).sum())

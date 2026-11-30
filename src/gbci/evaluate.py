@@ -169,6 +169,35 @@ def takeover(bt: pd.DataFrame, scales: pd.DataFrame, samples: pd.DataFrame, prob
         takeover=bool(pass_mase and pass_cov and pass_brier))
 
 
+def scores_on_takeover_cells(bt: pd.DataFrame, scales: pd.DataFrame, models, reference: str,
+                             proposed: str = "bayes", origins=TEST_ORIGINS) -> pd.DataFrame:
+    """``score`` of ``models`` on the test ``origins``, restricted to the (unique_id, origin)
+    keys the takeover rule compares (those ``reference`` and ``proposed`` share)."""
+    b = bt[bt.origin.isin([int(o) for o in origins])]
+    keys = _common_keys(b, [reference, proposed])[["unique_id", "origin"]].drop_duplicates()
+    return score(b.merge(keys, on=["unique_id", "origin"]), scales, list(models))
+
+
+def takeover_by_origin_subset(bt: pd.DataFrame, scales: pd.DataFrame, samples: pd.DataFrame,
+                              probs: pd.DataFrame, reference: str, proposed: str = "bayes",
+                              origins=TEST_ORIGINS, h: int = SELECTION_H,
+                              tol: float = TAKEOVER_TOL) -> pd.DataFrame:
+    """The takeover criteria on the full test ``origins`` (role "decision", the only row the
+    rule uses) and, post hoc for information, with each test origin left out and on each
+    test origin alone."""
+    origins = [int(o) for o in origins]
+    subsets = [("test", origins, "decision")]
+    if len(origins) > 1:
+        subsets += [(f"without {o}", [x for x in origins if x != o], "post hoc") for o in origins]
+        subsets += [(f"only {o}", [o], "post hoc") for o in origins]
+    rows = []
+    for name, subset, role in subsets:
+        r = takeover(bt, scales, samples, probs, reference, proposed, subset, h, tol)
+        r = {k: v for k, v in r.items() if k != "origins"}
+        rows.append(dict(subset=name, role=role, origins=";".join(map(str, subset)), **r))
+    return pd.DataFrame(rows)
+
+
 def write_selection(path: Path, best: str, second: str, scores_h10: pd.DataFrame,
                     h: int = SELECTION_H, takeover: dict | None = None) -> None:
     path = Path(path)

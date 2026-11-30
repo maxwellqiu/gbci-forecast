@@ -297,6 +297,17 @@ def test_pipeline_smoke_with_bayes(bayes_runs):
     assert {"pass_mase", "pass_cov", "pass_brier", "takeover"} <= set(tk)
     t3b = pd.read_csv(t / "T3_assessment_bayes.csv")
     assert set(t3b.model) == {"bayes"} and set(t3b.year) == {2030, 2040}
+    assert {"max_rhat", "bayes_converged"} <= set(t3b.columns)
+    assert not (t / "T3_bayes_seed_sensitivity.csv").exists()  # only when bayes is the main model
+    t1t = pd.read_csv(t / "T1b_scores_test.csv")
+    assert set(t1t.model) == {"naive", "drift", "bayes"} and (t1t.h == 10).all()
+    r = t1t.set_index("model")
+    assert r.loc["bayes", "mase"] == pytest.approx(tk["mase_prop"])
+    assert r.loc[sel["best"], "cov95"] == pytest.approx(tk["cov95_ref"], nan_ok=True)
+    assert (r.n == tk["n_cells"]).all()
+    sub = pd.read_csv(t / "T1b_takeover_by_origin_subset.csv")
+    assert sub.subset.iloc[0] == "test" and sub.role.iloc[0] == "decision"
+    assert bool(sub.takeover.iloc[0]) is tk["takeover"] and (sub.role.iloc[1:] == "post hoc").all()
     agree = pd.read_csv(t / "T3b_sensitivity_agreement.csv")
     assert "bayes" in set(agree.analysis)
     t8 = pd.read_csv(t / "T8_required_decline.csv", dtype={"unique_id": str})
@@ -348,7 +359,16 @@ def test_project_with_bayes_as_main_model(bayes_runs):
     t8a = pd.read_csv(a / "tables" / "T8_required_decline.csv")
     assert list(t8c.columns) == list(t8a.columns) and len(t8c) == len(t8a)
     diag = pd.read_csv(c / "bayes_diagnostics_project.csv")
-    assert set(diag.analysis) == {"main", "pre2020", "covid_interp", "nofill"}
+    assert set(diag.analysis) == {"main", "pre2020", "covid_interp", "nofill", "seed1", "seed2"}
+    m = pd.read_csv(t / "T3_assessment_main.csv")
+    assert {"max_rhat", "bayes_converged"} <= set(m.columns)
+    seeds = pd.read_csv(t / "T3_bayes_seed_sensitivity.csv")
+    assert set(seeds.seed) == {42, 1, 2}
+    s42 = seeds[seeds.seed == 42].set_index(["unique_id", "year"]).p_on_track.sort_index()
+    pd.testing.assert_series_equal(s42, m.set_index(["unique_id", "year"]).p_on_track.sort_index(),
+                                   check_names=False)
+    counts = pd.read_csv(t / "T3_bayes_seed_sensitivity_counts.csv")
+    assert set(counts.seed) == {42, 1, 2} and set(counts.year) == {2030, 2040}
 
 
 def test_unfrozen_guard(tmp_path, synthetic_long, monkeypatch, capsys):

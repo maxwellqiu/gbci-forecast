@@ -265,3 +265,37 @@ def test_read_main_model_falls_back_to_best(tmp_path):
     assert read_main_model(p) == "X"
     p.write_text('{"best": "X", "second": "Y", "main_model": "Z"}')
     assert read_main_model(p) == "Z"
+
+
+# ---- takeover by origin subset and test-only scores (Task 8 fix round 1)
+
+def test_takeover_by_origin_subset_rows_and_decision_row():
+    from gbci.evaluate import takeover_by_origin_subset
+    bt = _bt_takeover(1.04)
+    samples, probs = _probs(bt)
+    t = takeover_by_origin_subset(bt, _tscales(bt), samples, probs, "ref")
+    # the full test set, each test origin left out, and each test origin alone
+    assert list(t.subset) == ["test", "without 2008", "without 2010", "without 2012",
+                              "only 2008", "only 2010", "only 2012"]
+    assert list(t.role) == ["decision"] + ["post hoc"] * 6
+    full = t.iloc[0]
+    r = takeover(bt, _tscales(bt), samples, probs, "ref")
+    assert full.origins == "2008;2010;2012" and bool(full.takeover) is r["takeover"]
+    assert full.mase_prop == pytest.approx(r["mase_prop"]) and full.n_cells == r["n_cells"]
+    assert t.set_index("subset").loc["only 2012", "n_cells"] == 2
+    assert t.set_index("subset").loc["without 2012", "origins"] == "2008;2010"
+
+
+def test_scores_on_takeover_cells_uses_shared_test_cells():
+    from gbci.evaluate import scores_on_takeover_cells
+    bt = _bt_takeover(1.04)
+    other = bt[bt.model == "ref"].assign(model="other", y_hat=1.3)
+    # "other" also has a cell that ref/bayes lack: it must not be scored
+    extra = other[other.origin == 2008].iloc[[0]].assign(unique_id="Z")
+    bt2 = pd.concat([bt, other, extra], ignore_index=True)
+    s = scores_on_takeover_cells(bt2, _tscales(bt2), ["ref", "other", "bayes"], "ref")
+    s = s.set_index("model")
+    assert set(s.index) == {"ref", "other", "bayes"} and (s.n == 6).all()
+    r = takeover(bt, _tscales(bt), *_probs(bt), "ref")
+    assert s.loc["bayes", "mase"] == pytest.approx(r["mase_prop"])
+    assert s.loc["ref", "cov95"] == pytest.approx(r["cov95_ref"])

@@ -174,7 +174,8 @@ def test_same_model_bayes_needs_groups(synthetic_long):
 
 
 def test_crossdataset_t7b_adds_bayes(tmp_path, synthetic_long, monkeypatch):
-    """With bayes in both backtests, T7b = dedupe([who main, gbd main, "bayes"])."""
+    """With bayes in both backtests, T7b = dedupe([who best, gbd best, who main, gbd main,
+    "bayes"])."""
     monkeypatch.setenv("GBCI_BAYES_FAST", "1")
     monkeypatch.setenv("GBCI_ALLOW_UNFROZEN", "1")
     groups = pd.DataFrame({"code": ["AAA", "BBB", "CCC", "DDD"], "region": ["R1", "R1", "R2", "R2"],
@@ -192,3 +193,44 @@ def test_crossdataset_t7b_adds_bayes(tmp_path, synthetic_long, monkeypatch):
     b = pd.read_csv(c / "T7b_assess_bayes_who.csv")
     assert set(b.model) == {"bayes"} and set(b.year) == {2030, 2040}
     assert set(pd.read_csv(c / "bayes_diagnostics_cross.csv").analysis) == {"T7b who", "T7b gbd"}
+
+
+def test_crossdataset_t7_keeps_preregistered_after_takeover(tmp_path, synthetic_long):
+    """T7 compares WHO's pre-registered best with GBD's main assessment even when WHO's main
+    model changed (takeover); T7b keeps the pre-registered models and adds the new main.
+    Stale T7b_assess files from earlier runs are removed."""
+    ids = sorted(synthetic_long.unique_id.unique())
+    for ds in ("who", "gbd"):
+        _make_ds(tmp_path, ds, [1.0, 2.0, 3.0], False)
+        synthetic_long.to_csv(tmp_path / ds / "clean_long.csv", index=False)
+    t = tmp_path / "who" / "tables"
+    pre = pd.DataFrame({"unique_id": ids, "model": "naive", "year": 2040,
+                        "p_on_track": [0.9, 0.1, 0.9, 0.1]})
+    pre.to_csv(t / "T3_assessment_preregistered.csv", index=False)
+    pre.assign(model="drift", p_on_track=[0.1, 0.9, 0.1, 0.9]).to_csv(
+        t / "T3_assessment_main.csv", index=False)
+    sel = json.loads((tmp_path / "who" / "selection.json").read_text())
+    sel["main_model"] = "drift"
+    (tmp_path / "who" / "selection.json").write_text(json.dumps(sel))
+    pre.to_csv(tmp_path / "gbd" / "tables" / "T3_assessment_main.csv", index=False)
+    (tmp_path / "cross").mkdir()
+    (tmp_path / "cross" / "T7b_assess_stale_who.csv").write_text("x\n")
+    main(["crossdataset", "--out", str(tmp_path)])
+    c = tmp_path / "cross"
+    r = json.loads((c / "T7_who_vs_gbd.json").read_text())
+    assert r["kappa"] == 1.0 and r["frac_same_class"] == 1.0  # preregistered, not main
+    assert r["model_who"] == "naive" and r["model_gbd"] == "naive"
+    assert list(pd.read_csv(c / "T7b_same_model.csv").model) == ["naive", "drift"]
+    assert not (c / "T7b_assess_stale_who.csv").exists()
+    assert (c / "T7b_assess_drift_gbd.csv").exists() and (c / "T7b_assess_naive_who.csv").exists()
+
+
+def test_crossdataset_t7_needs_preregistered_assessment(tmp_path, capsys):
+    for ds in ("who", "gbd"):
+        _make_ds(tmp_path, ds, [1.0, 2.0, 3.0], True)
+    sel = json.loads((tmp_path / "who" / "selection.json").read_text())
+    sel["main_model"] = "drift"  # takeover, but no T3_assessment_preregistered.csv
+    (tmp_path / "who" / "selection.json").write_text(json.dumps(sel))
+    main(["crossdataset", "--out", str(tmp_path)])
+    assert not (tmp_path / "cross" / "T7_who_vs_gbd.json").exists()
+    assert "T7/F7 skipped" in capsys.readouterr().out

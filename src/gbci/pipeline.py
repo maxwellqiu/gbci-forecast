@@ -40,12 +40,14 @@ from gbci.config import (
 from gbci.data import attach_groups, fetch_owid_snapshot, fetch_wb_groups, read_groups
 from gbci.decline import required_decline
 from gbci.evaluate import (
-    country_dm, holm, mase_scales, read_main_model, read_selection, score, select_model,
-    takeover, write_selection,
+    country_dm, holm, mase_scales, read_main_model, read_selection, score,
+    scores_on_takeover_cells, select_model, takeover, takeover_by_origin_subset, write_selection,
 )
 from gbci.models.ensemble import add_ensemble
 from gbci.models.registry import get_forecaster
-from gbci.project import assess_bayes, project, run_assessments, sensitivity_agreement
+from gbci.project import (
+    assess_bayes, bayes_seed_sensitivity, project, run_assessments, sensitivity_agreement,
+)
 from gbci.manifest import REPO, update_manifest
 from gbci.retro import retro_calibration, retro_probs_gaussian, retro_samples, retro_scores
 from gbci.sources import eurostat_status_counts, fetch_eurostat, load_long, snapshot_path
@@ -57,6 +59,7 @@ END_YEAR = max(CHECKPOINTS)
 FREEZE_TAG = "bayes-frozen"
 FROZEN_FILES = ("src/gbci/models/bayes.py", "src/gbci/config.py")  # relative to REPO
 NO_IMPUTATIONS = pd.DataFrame(columns=["unique_id", "ds", "bridge_end"])
+BAYES_SENSITIVITY_SEEDS = (1, 2)  # refits of the main bayes assessment (seed 42 is the main)
 
 
 class PipelineError(Exception):
@@ -504,7 +507,14 @@ def stage_evaluate(run: Run) -> None:
         print(f"  retro check (T9, T9b): skipped (horizon {p.horizon} < 10)")
     tk = None
     if p.takeover and with_bayes and samples is not None:
-        tk = takeover(bt, mase_scales(long_df, TEST_ORIGINS), samples, probs, reference=best)
+        test_scales = mase_scales(long_df, TEST_ORIGINS)
+        tk = takeover(bt, test_scales, samples, probs, reference=best)
+        # test origins only, on the cells the takeover compares (T1b pools dev + test)
+        t1t = scores_on_takeover_cells(bt, test_scales, [*cands, "bayes"], best)
+        _write(t1t[t1t.h == p.horizon].reset_index(drop=True), run.tables / "T1b_scores_test.csv")
+        # the decision row ("test") plus post hoc leave-one-origin-out / single-origin rows
+        _write(takeover_by_origin_subset(bt, test_scales, samples, probs, best),
+               run.tables / "T1b_takeover_by_origin_subset.csv")
         print(f"  takeover (test origins {tk['origins']}, h={p.horizon}): bayes vs {best}: "
               f"MASE {tk['mase_prop']:.3f} vs {tk['mase_ref']:.3f} ({tk['pass_mase']}), "
               f"cov95 {tk['cov95_prop']:.3f} vs {tk['cov95_ref']:.3f} ({tk['pass_cov']}), "
@@ -582,6 +592,13 @@ def stage_project(run: Run) -> dict | None:
                                     bayes_kwargs=kw, diagnostics=diags, analysis="bayes")
     for name, df in res.items():
         _write(df, run.tables / f"T3_assessment_{name}.csv")
+    seed_counts = None
+    if main_model == "bayes":  # Monte Carlo sensitivity of the main bayes assessment
+        per, seed_counts = bayes_seed_sensitivity(long_df, groups, imp, res["main"], run.profile,
+                                                  bayes_kwargs=kw, seeds=BAYES_SENSITIVITY_SEEDS,
+                                                  diagnostics=diags)
+        _write(per, run.tables / "T3_bayes_seed_sensitivity.csv")
+        _write(seed_counts, run.tables / "T3_bayes_seed_sensitivity_counts.csv")
     agree = sensitivity_agreement(res)
     _write(agree, run.tables / "T3b_sensitivity_agreement.csv")
     fc = get_forecaster(main_model, run.profile, groups=groups, missing=imp)
@@ -600,6 +617,12 @@ def stage_project(run: Run) -> dict | None:
     for r in agree.itertuples():
         print(f"  {r.analysis} {r.year}: {r.on_track_alt} on track (main {r.on_track_main}), "
               f"same call {r.frac_same_class:.0%}, kappa {r.kappa:.2f}, n={r.n_countries}")
+    if seed_counts is not None:
+        for r in seed_counts.itertuples():
+            print(f"  bayes seed {r.seed} {r.year}: {r.on_track} on track; converged countries "
+                  f"{r.n_converged}/{r.n_countries}, of them {r.on_track_converged} on track; "
+                  f"converged in every seed {r.n_converged_all_seeds}, of them "
+                  f"{r.on_track_converged_all_seeds} on track")
     gap = t8.gap_2040_pct.dropna()
     print(f"  T8 required decline: {len(t8)} countries, median gap to the 2040 requirement "
           f"{gap.median():+.2f} points/yr" if len(gap) else f"  T8 required decline: {len(t8)} "
@@ -652,14 +675,43 @@ def stage_crossdataset(out: Path) -> dict | None:
         print("  T7/F7 skipped: GBD outputs are missing (need who and gbd "
               "tables/T3_assessment_main.csv); run the gbd pipeline once the IHME file is in place")
         return
-    a, b = (pd.read_csv(t3[d], dtype={"unique_id": str}) for d in ("who", "gbd"))
+    pre = {ds: _preregistered_assessment(out / ds) for ds in ("who", "gbd")}
+    if any(v is None for v in pre.values()):
+        print("  T7/F7 skipped: the pre-registered assessment is missing for "
+              f"{', '.join(ds for ds, v in pre.items() if v is None)} (a takeover moved the main "
+              "assessment; tables/T3_assessment_preregistered.csv is needed)")
+        return
+    (a, ma), (b, mb) = pre["who"], pre["gbd"]
     res = assessment_agreement(a, b, year=END_YEAR)
+    res = dict(res, model_who=ma, model_gbd=mb)
     (cross / "T7_who_vs_gbd.json").write_text(json.dumps(res, indent=2))
     from gbci.report import plot_who_vs_gbd
 
     plot_who_vs_gbd(a, b, END_YEAR, cross / "F7_who_vs_gbd_p.png")
-    print(f"  WHO vs GBD p_on_track {END_YEAR}: {res}")
+    print(f"  WHO ({ma}, pre-registered) vs GBD ({mb}) p_on_track {END_YEAR}: {res}")
     return _same_model_t7b(out, cross)
+
+
+def _preregistered_assessment(d: Path) -> tuple[pd.DataFrame, str] | None:
+    """The assessment of the dataset's pre-registered best model (spec 5.6: T7 stays the
+    pre-registered comparison whatever the takeover), with that model's name.
+
+    Without a takeover that is ``T3_assessment_main.csv``; after one it is
+    ``T3_assessment_preregistered.csv``, or the main table if the project stage fell back to
+    the pre-registered best (bayes not in the model set). None if neither holds."""
+    best, _ = read_selection(d / "selection.json")
+    tables = d / "tables"
+    main_t3 = pd.read_csv(tables / "T3_assessment_main.csv", dtype={"unique_id": str})
+    if read_main_model(d / "selection.json") == best:
+        return main_t3, best
+    pre = tables / "T3_assessment_preregistered.csv"
+    if pre.exists():
+        t = pd.read_csv(pre, dtype={"unique_id": str})
+        if set(t.model) == {best}:
+            return t, best
+    if "model" in main_t3 and set(main_t3.model) == {best}:
+        return main_t3, best
+    return None
 
 
 def _same_model_t7b(out: Path, cross: Path) -> dict | None:
@@ -672,9 +724,11 @@ def _same_model_t7b(out: Path, cross: Path) -> dict | None:
         print("  T7b skipped: who and gbd clean_long.csv are needed")
         return None
     dss = ("who", "gbd")
+    bests = [read_selection(out / ds / "selection.json")[0] for ds in dss]
     mains = [read_main_model(out / ds / "selection.json") for ds in dss]
     with_bayes = all(_has_bayes_rows(out / ds, PROFILES[ds].horizon) for ds in dss)
-    models = list(dict.fromkeys(mains + (["bayes"] if with_bayes else [])))
+    # the pre-registered choices always, then any main model a takeover added, then bayes
+    models = list(dict.fromkeys(bests + mains + (["bayes"] if with_bayes else [])))
     groups_by_ds = missing_by_ds = freeze = None
     if "bayes" in models:
         freeze = require_frozen("the bayes WHO-vs-GBD comparison (T7b)")
@@ -688,6 +742,8 @@ def _same_model_t7b(out: Path, cross: Path) -> dict | None:
         models, year=END_YEAR, groups_by_ds=groups_by_ds, missing_by_ds=missing_by_ds,
         diagnostics=diags)
     _write(table, cross / "T7b_same_model.csv")
+    for stale in [*cross.glob("T7b_assess_*.csv"), cross / "bayes_diagnostics_cross.csv"]:
+        stale.unlink(missing_ok=True)  # leftovers of earlier runs with other models
     if diags:
         _write(pd.concat(diags, ignore_index=True), cross / "bayes_diagnostics_cross.csv")
     for (m, ds), df in assessed.items():

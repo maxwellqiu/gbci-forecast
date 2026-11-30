@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 
 from gbci.config import (
-    ANNUAL_REDUCTION, BASELINE_YEAR, CHECKPOINTS, PROFILES, DatasetProfile, bayes_settings,
+    ANNUAL_REDUCTION, BASELINE_YEAR, CHECKPOINTS, PROFILES, SEED, DatasetProfile,
+    bayes_settings,
 )
 from gbci.crossval import CLASS_THRESHOLD, assessment_agreement
 from gbci.evaluate import read_selection
@@ -42,6 +43,29 @@ def baseline_2020(long_df: pd.DataFrame, forecaster) -> pd.Series:
 
 COLS = ["unique_id", "model", "year", "baseline_rate", "target_rate", "y_hat_rate",
         "lo95_rate", "hi95_rate", "p_on_track"]
+# bayes assessments also flag each country's convergence in the fit that produced the row
+BAYES_COLS = [*COLS, "max_rhat", "bayes_converged"]
+
+
+def country_convergence(diag: pd.DataFrame, ids, rhat_max: float, num_chains: int
+                        ) -> pd.DataFrame:
+    """Per country: ``max_rhat`` over its country-indexed parameters (``name[unique_id]``,
+    e.g. ``beta``, ``sigma_slope``, ``mu_last``) and ``bayes_converged``: none of them has
+    R-hat > ``rhat_max`` (or NaN, with more than one chain, as in
+    ``models.bayes.convergence_issues``). Global and region parameters are not counted."""
+    from gbci.models.bayes import _COUNTRY_PARAMS  # the country-indexed sites (read only)
+
+    ids = list(ids)
+    parts = diag.param.str.extract(r"^([^\[]+)\[(.+)\]$")
+    keep = parts[0].isin([*_COUNTRY_PARAMS, "mu_last"]) & parts[1].isin(ids)
+    d = diag.assign(unique_id=parts[1])[keep]
+    bad = d.rhat > rhat_max
+    if num_chains > 1:
+        bad |= d.rhat.isna()
+    g = d.assign(bad=bad).groupby("unique_id")
+    out = pd.DataFrame({"max_rhat": g.rhat.max(), "bayes_converged": ~g.bad.any()}).reindex(ids)
+    out.index.name = "unique_id"
+    return out.reset_index()
 
 
 def assess(long_df: pd.DataFrame, model_name: str, end_year: int = 2040,
@@ -115,7 +139,53 @@ def assess_bayes(long_df: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame
                 lo95_rate=math.exp(np.quantile(y, 0.025)),
                 hi95_rate=math.exp(np.quantile(y, 0.975)),
                 p_on_track=prob_below_draws(y, thr)))
-    return pd.DataFrame(rows, columns=COLS).sort_values(["unique_id", "year"]).reset_index(drop=True)
+    out = pd.DataFrame(rows, columns=COLS)
+    conv = country_convergence(fit.diagnostics, fit.ids, kw.get("rhat_max", 1.01),
+                               kw.get("num_chains", 4))
+    out = out.merge(conv, on="unique_id", how="left")[BAYES_COLS]
+    return out.sort_values(["unique_id", "year"]).reset_index(drop=True)
+
+
+SEED_COUNT_COLS = ["seed", "year", "n_countries", "on_track", "n_converged",
+                   "on_track_converged", "n_converged_all_seeds", "on_track_converged_all_seeds"]
+
+
+def bayes_seed_sensitivity(long_df: pd.DataFrame, groups: pd.Series,
+                           missing: pd.DataFrame | None, main: pd.DataFrame,
+                           profile: DatasetProfile = PROFILES["who"],
+                           bayes_kwargs: dict | None = None, seeds=(1, 2),
+                           diagnostics: list | None = None,
+                           ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Sensitivity analysis (Monte Carlo): the main bayes assessment ``main`` refitted with
+    other ``seeds``, every other setting unchanged (the seed only goes into the bayes kwargs).
+
+    Returns per-country rows (unique_id, year, seed, p_on_track, on_track, bayes_converged,
+    max_rhat; the main seed's rows are ``main`` itself, not a refit) and on-track counts per
+    seed and year: all countries, countries converged in that seed's fit, and countries
+    converged in every seed's fit. Fit diagnostics go to ``diagnostics`` as "seed<k>"."""
+    kw = dict(bayes_settings() if bayes_kwargs is None else bayes_kwargs)
+    base = int(kw.get("seed", SEED))
+    parts = [main.assign(seed=base)]
+    for s in seeds:
+        a = assess_bayes(long_df, groups, missing, profile=profile,
+                         bayes_kwargs={**kw, "seed": int(s)}, diagnostics=diagnostics,
+                         analysis=f"seed{s}")
+        parts.append(a.assign(seed=int(s)))
+    per = pd.concat(parts, ignore_index=True)
+    per["on_track"] = per.p_on_track >= CLASS_THRESHOLD
+    per = per[["unique_id", "year", "seed", "p_on_track", "on_track", "bayes_converged",
+               "max_rhat"]].reset_index(drop=True)
+    conv = per.bayes_converged.fillna(False).astype(bool)
+    all_conv = conv.groupby(per.unique_id).transform("all")
+    rows = []
+    for (seed, year), g in per.groupby(["seed", "year"], sort=False):
+        c, ca = conv[g.index], all_conv[g.index]
+        rows.append(dict(seed=int(seed), year=int(year), n_countries=len(g),
+                         on_track=int(g.on_track.sum()), n_converged=int(c.sum()),
+                         on_track_converged=int((g.on_track & c).sum()),
+                         n_converged_all_seeds=int(ca.sum()),
+                         on_track_converged_all_seeds=int((g.on_track & ca).sum())))
+    return per, pd.DataFrame(rows, columns=SEED_COUNT_COLS)
 
 
 def assess_model(long_df: pd.DataFrame, model_name: str, profile: DatasetProfile = PROFILES["who"],
