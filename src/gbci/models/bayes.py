@@ -18,7 +18,9 @@ Inference
     model given the static parameters. Its log marginal likelihood enters through
     ``numpyro.factor``, so NUTS samples only the static parameters (m_global, tau_region,
     m, tau_beta, beta, phi, loc_k, scale_k, per-country log sigma_k). The country and
-    region effects and the log-scales are non-centred.
+    region effects and the log-scales are non-centred (``_CENTRED_SIGMA`` would switch a
+    log-scale to centred; it is empty in the frozen model). Sampler settings
+    (``target_accept_prob``, ``max_tree_depth``, ``dense_mass``) come from ``config.BAYES``.
   * In-sample latent paths (mu, delta) are drawn per posterior draw with a simulation
     smoother (forward filtering, backward sampling), seeded by ``seed``. All posterior
     draws are kept (no thinning).
@@ -39,12 +41,14 @@ Data handling
     forecaster); forecasts are for the h years after it.
 
 Priors (weakly informative on the log-rate scale: levels 2–3.5, annual changes
--0.03..+0.01, noise sd 0.02–0.1). These are initial values, not tuned; per spec §5.3 they
-may be tuned only on the development origins.
+-0.03..+0.01, noise sd 0.02–0.1). Frozen at the git tag ``bayes-frozen`` after development
+on the dev origins 2004 and 2006 only (spec §5.3; docs/bayes-dev-log.md): the one change from
+the initial values is scale_slope's HalfNormal sd, 0.5 -> 0.25.
   * m_global ~ Normal(-0.01, 0.02);  tau_region ~ HalfNormal(0.01);  tau_beta ~ HalfNormal(0.01)
   * phi ~ Beta(8, 2)
   * loc_obs ~ Normal(log 0.04, 0.7),  loc_level ~ Normal(log 0.01, 0.7),
-    loc_slope ~ Normal(log 0.002, 0.7);  each scale_k ~ HalfNormal(0.5)
+    loc_slope ~ Normal(log 0.002, 0.7);  scale_obs, scale_level ~ HalfNormal(0.5),
+    scale_slope ~ HalfNormal(0.25)
   * initial state at the first observed index: mu ~ Normal(first observed y, 0.1),
     delta ~ Normal(OLS slope of the first 5 observed points (0 if < 2 points), 0.03),
     independent.
@@ -80,7 +84,12 @@ from gbci.config import LEVELS, SEED  # noqa: E402
 UNCLASSIFIED = "Unclassified"
 _SIGMA_LOC = {"obs": np.log(0.04), "level": np.log(0.01), "slope": np.log(0.002)}
 _SIGMA_LOC_SD = 0.7
-_SIGMA_SCALE = 0.5
+_SIGMA_SCALE = {"obs": 0.5, "level": 0.5, "slope": 0.25}  # HalfNormal sd of each scale_k
+_CENTRED_SIGMA = ()  # keys k whose per-country log sigma_k are sampled centred
+_M_GLOBAL = (-0.01, 0.02)  # Normal(mean, sd)
+_TAU_REGION_SD = 0.01
+_TAU_BETA_SD = 0.01
+_PHI_AB = (8.0, 2.0)  # Beta(a, b)
 _MU0_SD = 0.1
 _DELTA0_SD = 0.03
 _P0 = np.diag([_MU0_SD ** 2, _DELTA0_SD ** 2])
@@ -253,20 +262,24 @@ _ffbs = jax.jit(jax.vmap(_ffbs_one, in_axes=(0, None, None, None, None, 0, 0, 0,
 
 def _model(y, mask, start, m0, region_idx, n_regions):
     C = y.shape[0]
-    m_global = numpyro.sample("m_global", dist.Normal(-0.01, 0.02))
-    tau_region = numpyro.sample("tau_region", dist.HalfNormal(0.01))
+    m_global = numpyro.sample("m_global", dist.Normal(*_M_GLOBAL))
+    tau_region = numpyro.sample("tau_region", dist.HalfNormal(_TAU_REGION_SD))
     z_m = numpyro.sample("z_m", dist.Normal(0, 1).expand([n_regions]).to_event(1))
     m = numpyro.deterministic("m", m_global + tau_region * z_m)
-    tau_beta = numpyro.sample("tau_beta", dist.HalfNormal(0.01))
+    tau_beta = numpyro.sample("tau_beta", dist.HalfNormal(_TAU_BETA_SD))
     z_beta = numpyro.sample("z_beta", dist.Normal(0, 1).expand([C]).to_event(1))
     beta = numpyro.deterministic("beta", m[region_idx] + tau_beta * z_beta)
-    phi = numpyro.sample("phi", dist.Beta(8.0, 2.0))
+    phi = numpyro.sample("phi", dist.Beta(*_PHI_AB))
     sig = {}
     for k, loc in _SIGMA_LOC.items():
         lk = numpyro.sample(f"loc_{k}", dist.Normal(loc, _SIGMA_LOC_SD))
-        sk = numpyro.sample(f"scale_{k}", dist.HalfNormal(_SIGMA_SCALE))
-        zk = numpyro.sample(f"z_{k}", dist.Normal(0, 1).expand([C]).to_event(1))
-        sig[k] = numpyro.deterministic(f"sigma_{k}", jnp.exp(lk + sk * zk))
+        sk = numpyro.sample(f"scale_{k}", dist.HalfNormal(_SIGMA_SCALE[k]))
+        if k in _CENTRED_SIGMA:
+            log_s = numpyro.sample(f"log_sigma_{k}", dist.Normal(lk, sk).expand([C]).to_event(1))
+        else:
+            zk = numpyro.sample(f"z_{k}", dist.Normal(0, 1).expand([C]).to_event(1))
+            log_s = lk + sk * zk
+        sig[k] = numpyro.deterministic(f"sigma_{k}", jnp.exp(log_s))
     ll, _ = _filter(y, mask, start, m0, jnp.asarray(_P0), beta, phi,
                     sig["obs"], sig["level"], sig["slope"])
     numpyro.factor("kalman", ll.sum())
@@ -369,11 +382,16 @@ def convergence_message(diag: pd.DataFrame, rhat_max: float, num_chains: int,
 
 def fit_bayes(train: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame | None = None,
               window: int | None = 30, num_warmup=500, num_samples=500, num_chains=4,
-              seed=SEED, rhat_max=1.01, label: str | None = None) -> BayesFit:
+              seed=SEED, rhat_max=1.01, label: str | None = None,
+              target_accept_prob: float = 0.8, max_tree_depth: int = 10,
+              dense_mass: bool = False) -> BayesFit:
     """Joint NUTS fit. ``label`` (e.g. "who origin 2008") only names the fit in the
-    convergence warning."""
+    convergence warning. ``target_accept_prob``, ``max_tree_depth`` and ``dense_mass`` are
+    passed to NumPyro's NUTS (defaults: NumPyro's)."""
     ids, years, region_of, last_year, offset, data = _prepare(train, groups, missing, window)
-    mcmc = MCMC(NUTS(_model), num_warmup=num_warmup, num_samples=num_samples,
+    kernel = NUTS(_model, target_accept_prob=target_accept_prob, max_tree_depth=max_tree_depth,
+                  dense_mass=dense_mass)
+    mcmc = MCMC(kernel, num_warmup=num_warmup, num_samples=num_samples,
                 num_chains=num_chains, chain_method="sequential", progress_bar=False)
     mcmc.run(jax.random.PRNGKey(seed), **{k: (jnp.asarray(v) if isinstance(v, np.ndarray) else v)
                                           for k, v in data.items()}, extra_fields=("diverging",))
@@ -471,8 +489,10 @@ def frame_from_draws(fit: BayesFit, y: np.ndarray, levels=LEVELS) -> pd.DataFram
 def forecast_bayes(train: pd.DataFrame, h: int, groups: pd.Series,
                    missing: pd.DataFrame | None = None, window: int | None = 30,
                    num_warmup=500, num_samples=500, num_chains=4, rhat_max=1.01,
-                   seed=SEED, label: str | None = None) -> pd.DataFrame:
+                   seed=SEED, label: str | None = None, **nuts) -> pd.DataFrame:
+    """``nuts``: sampler settings for ``fit_bayes`` (target_accept_prob, max_tree_depth,
+    dense_mass)."""
     fit = fit_bayes(train, groups, missing, window=window, num_warmup=num_warmup,
                     num_samples=num_samples, num_chains=num_chains, seed=seed,
-                    rhat_max=rhat_max, label=label)
+                    rhat_max=rhat_max, label=label, **nuts)
     return _frame(fit, h, seed)

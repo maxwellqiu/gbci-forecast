@@ -231,3 +231,20 @@ def test_convergence_flags_nan_rhat_with_several_chains():
     assert "NaN" in convergence_message(only_nan, 1.01, 4)
     assert convergence_message(d.assign(rhat=1.0), 1.01, 4) is None
     assert "5 divergent" in convergence_message(d.assign(rhat=1.0, n_divergent=5), 1.01, 4)
+
+
+def test_sampler_settings_reach_nuts(bayes_long, monkeypatch):
+    import gbci.models.bayes as B
+    seen = {}
+    real = B.NUTS
+
+    def nuts(model, **kw):
+        seen.update(kw)
+        return real(model, **kw)
+
+    monkeypatch.setattr(B, "NUTS", nuts)
+    df, groups = bayes_long
+    fc = B.forecast_bayes(df, 2, groups, window=10, num_warmup=20, num_samples=20, num_chains=1,
+                          target_accept_prob=0.95, max_tree_depth=8, dense_mass=True)
+    assert seen == {"target_accept_prob": 0.95, "max_tree_depth": 8, "dense_mass": True}
+    assert len(fc) == 2 * df.unique_id.nunique()

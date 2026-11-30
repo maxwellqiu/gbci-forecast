@@ -42,12 +42,13 @@ CANDIDATES = (
 
 SEED = 42
 
-# Hierarchical Bayesian model (models/bayes.py). Initial values; finalised on dev origins only.
-# Dev origins tune; the takeover rule is judged on test origins only.
+# Hierarchical Bayesian model (models/bayes.py). Frozen at git tag `bayes-frozen`: chosen on
+# the dev origins only (docs/bayes-dev-log.md); the takeover rule is judged on test origins only.
 DEV_ORIGINS = (2004, 2006)
 TEST_ORIGINS = (2008, 2010, 2012)
 TAKEOVER_TOL = 0.05
-BAYES = dict(window=30, num_warmup=500, num_samples=500, num_chains=4, rhat_max=1.01)
+BAYES = dict(window=20, num_warmup=1000, num_samples=2000, num_chains=4, rhat_max=1.01,
+             target_accept_prob=0.95, max_tree_depth=10, dense_mass=False)
 # GBCI_BAYES_FAST=1 (tests and CI only): short single-chain fits.
 BAYES_FAST = dict(num_warmup=100, num_samples=100, num_chains=1)
 
