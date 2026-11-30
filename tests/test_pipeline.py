@@ -708,6 +708,32 @@ def test_check_reproduction_selection_and_missing_files(tmp_path):
     assert _repro(tmp_path / "old", tmp_path / "new3")[0] == 1
 
 
+def test_project_diagnostics_keep_longchain_rows(tmp_path):
+    """The project stage rewrites bayes_diagnostics_project.csv with its own fits but must
+    keep the rows of the post-freeze long-chain refit (written by the longchain stage)."""
+    from gbci.pipeline import write_project_diagnostics
+    path = tmp_path / "bayes_diagnostics_project.csv"
+    cols = ["param", "rhat", "ess", "n_divergent", "analysis"]
+    old = pd.DataFrame([["phi", 1.02, 100.0, 0, "main"], ["phi", 1.03, 90.0, 2, "longchain"],
+                        ["tau_beta", 1.04, 80.0, 2, "longchain"]], columns=cols)
+    old.to_csv(path, index=False)
+    new = [pd.DataFrame([["phi", 1.001, 900.0, 0, "main"]], columns=cols),
+           pd.DataFrame([["phi", 1.002, 800.0, 0, "pre2020"]], columns=cols)]
+    write_project_diagnostics(path, new)
+    got = pd.read_csv(path)
+    assert got.analysis.tolist() == ["main", "pre2020", "longchain", "longchain"]
+    pd.testing.assert_frame_equal(got[got.analysis == "longchain"].reset_index(drop=True),
+                                  old[old.analysis == "longchain"].reset_index(drop=True))
+    assert got[got.analysis == "main"].rhat.tolist() == [1.001]  # the stale main row replaced
+    # no earlier file, or one without longchain rows: only the new rows
+    path2 = tmp_path / "fresh.csv"
+    write_project_diagnostics(path2, new)
+    assert pd.read_csv(path2).analysis.tolist() == ["main", "pre2020"]
+    # nothing new: an existing file with longchain rows is left as it was
+    write_project_diagnostics(path, [])
+    assert pd.read_csv(path).analysis.tolist() == ["main", "pre2020", "longchain", "longchain"]
+
+
 def test_takeover_keeps_preregistered_sensitivity(bayes_runs):
     """After a takeover the pre-registered model's sensitivity analyses are still written,
     identical to the run without a takeover (``a``: same backtest, main model = best)."""

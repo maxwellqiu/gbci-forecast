@@ -630,8 +630,7 @@ def stage_project(run: Run) -> dict | None:
     _write(path, run.out / "projection_main.csv")
     t8 = required_decline(long_df, imp, res["main"], checkpoints=CHECKPOINTS)
     _write(t8, run.tables / "T8_required_decline.csv")
-    if diags:
-        _write(pd.concat(diags, ignore_index=True), run.out / "bayes_diagnostics_project.csv")
+    write_project_diagnostics(run.out / "bayes_diagnostics_project.csv", diags)
     main_ = res["main"]
     on = {y: int((main_[main_.year == y].p_on_track >= 0.5).sum()) for y in CHECKPOINTS}
     n = main_.unique_id.nunique()
@@ -657,6 +656,20 @@ def stage_project(run: Run) -> dict | None:
           f"{gap.median():+.2f} points/yr" if len(gap) else f"  T8 required decline: {len(t8)} "
           "countries")
     return {"bayes_freeze": freeze} if freeze is not None else None
+
+
+def write_project_diagnostics(path: Path, diags: list[pd.DataFrame]) -> None:
+    """Write the project stage's bayes diagnostics to ``path``, keeping any rows of the
+    post-freeze long-chain refit (``analysis == "longchain"``, written by ``stage_longchain``)
+    after them. Without new diagnostics the file is left as it is."""
+    if not diags:
+        return
+    keep = pd.DataFrame()
+    if path.exists():
+        old = pd.read_csv(path)
+        if "analysis" in old:
+            keep = old[old.analysis == "longchain"]
+    _write(pd.concat([*diags, keep] if len(keep) else diags, ignore_index=True), path)
 
 
 # ---------------------------------------------------------------- report
