@@ -244,8 +244,9 @@ The rule was fixed in the code repository (commit 0ef95d5) before any projection
 The proposed model (`bayes`) was added after the pre-registered analysis above had been
 completed and its results seen. It is not a selection candidate, it is not part of the
 ensemble, and the pre-registered selection was left unchanged. Its purpose is to address
-the two weaknesses described in the Introduction: it shares information only partially and
-only within regions, and it gives on-track probabilities directly from posterior draws,
+the two weaknesses described in the Introduction: it shares information between countries
+only partially, through long-run slopes pooled within regions (and regions towards a global
+mean) and through noise-scale distributions common to all countries, and it gives on-track probabilities directly from posterior draws,
 including the uncertainty of the 2020 baseline.
 
 **Structure.** For country *c* and year *t*, with log rate $y_{c,t}$, the model is a damped
@@ -488,7 +489,10 @@ On the development origins the window W = 20 had the lowest MASE at h = 10 (1.88
 was within 5% (1.8961) with the same 95% coverage, and the full history was not (2.7258).
 The margin over W = 30 (0.4%) is smaller than the Monte Carlo variation between
 development runs: across the W = 20 runs, which differed in sampler settings and seeds,
-MASE ranged from 1.858 to 1.945. The rule was applied as written. [S1 File]
+MASE ranged from 1.858 to 1.945. The rule was applied as written. On the development
+origins W = 30 had a lower retrospective Brier score than W = 20 (0.0724 against 0.0881);
+the window rule does not use the Brier score, and it played no part in the choice
+(S1 File).
 
 On the three test origins (163 cells at h = 10), the proposed model had the lowest MASE of
 all models (1.85), against 2.36 for ETS and 2.48 for the ensemble, and 95% coverage of
@@ -553,7 +557,8 @@ of always forecasting "not on track" (17/156 = 0.109), and no model scored lower
 constant forecast. All bootstrap intervals overlapped. In the highest calibration bin
 (p > 0.5) the proposed model's mean probability was 0.597 and 2 of its 11 samples were on
 track. On the development origins the Brier scores were 0.088 for the proposed model and
-0.090 for the ensemble, with no true positives for either. [who/T9, who/T9b]
+0.090 for the ensemble, with no true positives for either. All splits and calibration bins
+are in S1 Table. [who/T9, who/T9b]
 
 **Table 5. Retrospective GBCI check, WHO test origins (156 samples, 17 on track).** A
 sample is called on track if p ≥ 0.5. Brier interval: country bootstrap.
@@ -588,7 +593,8 @@ per-country flag, only 2 of 62 countries converged in this fit (Brazil and the U
 States); the median country maximum R-hat was 1.034, and none of the countries on track
 (next section) converged. The development fits and the test fit at 2010 met the target.
 Every Eurostat fit missed it, with 1, 61 and 7 divergent transitions at the origins 2018,
-2019 and 2020. [who, gbd, eurostat and cross bayes_diagnostics; who/T3_assessment_main]
+2019 and 2020. Diagnostics for every parameter are in S2 Table.
+[who, gbd, eurostat and cross bayes_diagnostics; who/T3_assessment_main]
 
 **Table 6. Convergence of the fits of the proposed model.** Target: every R-hat ≤ 1.01 and
 no divergent transitions. Countries converged: none of the country's own parameters has
@@ -624,7 +630,10 @@ The median probability was 0.11 for 2030 and 0.06 for 2040. The median projected
 high-income and 0.01 in upper-middle-income countries (Figs 5 and 6). With the
 pre-registered ensemble, 5 countries were on track for 2030 (Kazakhstan 0.87, Switzerland
 0.76, Georgia 0.59, Israel 0.59, Armenia 0.54) and 2 for 2040 (Kazakhstan 0.79,
-Switzerland 0.60), with median probabilities of 0.17 and 0.11.
+Switzerland 0.60), with median probabilities of 0.17 and 0.11. Its median projected 2030 rate
+was 0.91 times its 2020 baseline (interquartile range 0.85–1.00), and its median 2040
+probabilities were 0.14 in high-income and 0.04 in upper-middle-income countries. The
+probabilities for every country are in S3 Table.
 [who/T3_assessment_main, who/T3_assessment_preregistered, who/groups]
 
 **Fig 5. Probability of being on track for the 2040 target by region, WHO, main model.**
@@ -652,6 +661,7 @@ onwards. Interpolating 2020–21 removed Georgia and Israel in 2030 and Georgia 
 Armenia and Georgia enter the analysis only because of gap filling; without it their
 contiguous runs are shorter than 30 years. Against the ensemble, the proposed model added
 Denmark in 2030 and Armenia, Denmark and Georgia in 2040, and dropped Switzerland in 2040.
+The country-level results of every sensitivity analysis are in S4 Table.
 [who/T3b, who/T3_assessment_pre2020]
 
 **Fig 7. Sensitivity of the 2040 on-track probabilities.** Main model against the
@@ -685,14 +695,15 @@ WHO, pre-registered selection.**
 and 3 for 2040; both refits also missed the convergence target (Table 6). The probabilities
 varied little between seeds: for countries on track under any seed, by at most 0.021
 (Georgia 2030). The counts changed only for countries at the threshold, Israel in 2030
-(0.503, 0.490, 0.488) and Georgia in 2040 (0.517, 0.500, 0.497). In the post-freeze refit
+(0.503, 0.490, 0.488) and Georgia in 2040 (0.517, 0.4998, 0.497). In the post-freeze refit
 with longer chains, 45 of 62 countries converged by the per-country flag, but 28
 parameters still had R-hat above 1.01 and there were 2 divergent transitions. The baseline
 level $\mu_{c,2020}$ had R-hat above 1.01 for 2 countries in the main fit (Georgia 1.024,
 Croatia 1.012) and for none with the longer chains (all ≤ 1.0054). One on-track call
 changed: Israel 2030, from 0.503 to 0.494. No probability moved by more than 0.014 (median
 0.002). Of the countries on track with the longer chains, Switzerland and Denmark (2030)
-and Denmark (2040) converged; Kazakhstan, Georgia and Armenia did not.
+and Denmark (2040) converged; Kazakhstan, Georgia and Armenia did not. Country-level results
+are in S5 Table.
 [who/T3_bayes_seed_sensitivity, who/T3_bayes_longchain, who/T3_bayes_derived_rhat]
 
 **Table 9. On-track counts and convergence of the main WHO fit across seeds and run
@@ -717,7 +728,8 @@ Israel, Kazakhstan, Luxembourg, Switzerland) the recent decline matched or excee
 trend did. Georgia's current rate was already below its 2030 target. GBD data were further
 off: a median requirement of 4.03% per year to 2030 and 3.13% per year to 2040, a median
 recent rise of 0.82% per year (133 of 201 countries rising), a median shortfall of 3.94
-points per year to 2040, and 6 countries meeting the 2040 requirement. [who/T8, gbd/T8]
+points per year to 2040, and 6 countries meeting the 2040 requirement. Values for every
+country are in S6 Table. [who/T8, gbd/T8]
 
 **Fig 8. Recent annual change against the change required for the 2040 target, WHO.**
 Dots: least-squares annual change over the last 10 observed years, with 95% confidence
@@ -808,22 +820,23 @@ of outcomes ten years ahead. The leading pre-registered methods (ETS, the equal-
 ensemble, ARIMA and the SARIMA+LSTM hybrid) could not be separated on accuracy; the
 ensemble was selected for the calibration of its intervals.
 
-The hierarchical Bayesian model proposed after that analysis was more accurate than every
+The hierarchical Bayesian model proposed after that analysis had a lower MASE than every
 pre-registered model on the held-out WHO origins, with 95% coverage close to nominal, and
 it met the pre-specified takeover rule. The takeover rests on narrow ground. The Brier
 margin was 0.0018 with overlapping intervals, the coverage criterion failed when the 2008
 origin was left out or when 2010 was used alone, and the fit at the 2012 origin did not
-converge. The accuracy advantage was consistent across origins and datasets: the proposed
-model had the lowest MASE on the WHO test origins and on GBD, and the second lowest on
-Eurostat.
+converge. Its MASE was lower than the ensemble's in every subset of the test origins and
+the lowest of all models on GBD; on Eurostat it was second to LightGBM. These are
+differences in mean MASE over three WHO test origins. The only significance test against
+the ensemble pools the development and test origins, and there is no test against ETS.
 
 The retrospective check showed a limit that applies to every model. Over ten years, no
 model's probabilities predicted which countries would meet a 2.5% annual decline better
 than a constant forecast that no country would. On the test origins only 11% of
 country–origin samples met it. The proposed model, ETS and ARIMA each gave a probability
-above 0.5 to 6–11 test samples, of which 17–27% met the target. The models' forecasts of the
-rate were accurate enough to rank them; their probabilities of crossing the target line
-were not informative on this sample.
+above 0.5 to 6–11 test samples, of which 17–27% met the target. The models' point forecasts
+of the rate differed in accuracy; their probabilities of crossing the target line were not
+informative on this sample.
 
 With the proposed model, few countries are on the GBCI path: 6 of 62 for 2030 and 4 for
 2040. The median country has a probability of about 0.06 of reaching the 2040 target, and its projected 2030 rate is about 87% of its 2020 baseline against a target of
@@ -961,8 +974,8 @@ models.
 Most of the 62 countries with long WHO registration series are not on track for the GBCI
 target: the median annual decline they need from now is about twice the median decline of
 the past decade. A hierarchical Bayesian trend model proposed for
-this assessment forecast national mortality more accurately than the pre-registered
-methods and met a pre-specified rule to become the main model, but the decision depended
+this assessment had a lower 10-year MASE than every pre-registered method on the WHO test
+origins and on GBD (not on Eurostat) and met a pre-specified rule to become the main model, but the decision depended
 on the test origins and some fits did not converge. No model forecast reliably which
 countries would meet the target, and the list of on-track countries changed with the
 model, the data period and the data source. Country-level GBCI assessments should
@@ -1003,25 +1016,25 @@ Methodology, Software, Validation, Visualization, Writing – original draft, Wr
 origins 2004 and 2006, with settings, scores and convergence diagnostics, and the frozen
 settings. (`docs/bayes-dev-log.md`)
 
-**S1 Table. On-track probabilities by country, WHO, main model.** Baseline, target,
+**S1 Table. Retrospective GBCI check, all models, splits and calibration bins.**
+(`outputs/{who,gbd}/tables/T9_retro_scores.csv`, `T9b_retro_calibration.csv`)
+
+**S2 Table. Convergence diagnostics of every fit of the proposed model.** R-hat, effective
+sample size and divergent transitions per parameter. (`outputs/*/bayes_diagnostics*.csv`)
+
+**S3 Table. On-track probabilities by country, WHO, main model.** Baseline, target,
 projected rate with 95% interval, probability and per-country convergence flag for 2030
 and 2040. (`outputs/who/tables/T3_assessment_main.csv`)
 
-**S2 Table. On-track probabilities by country, WHO, sensitivity analyses.** Pre-registered
+**S4 Table. On-track probabilities by country, WHO, sensitivity analyses.** Pre-registered
 selection, second-best model, data up to 2019, 2020–21 interpolated and no gap filling, with
 the main model and with the pre-registered selection.
 (`outputs/who/tables/T3_assessment_*.csv`, `T3_preregistered_*.csv`,
 `T3b_sensitivity_agreement.csv`, `T3b_preregistered_agreement.csv`)
 
-**S3 Table. Convergence diagnostics of every fit of the proposed model.** R-hat, effective
-sample size and divergent transitions per parameter. (`outputs/*/bayes_diagnostics*.csv`)
-
-**S4 Table. Seed and long-chain sensitivity of the main WHO fit, by country.** Including the
+**S5 Table. Seed and long-chain sensitivity of the main WHO fit, by country.** Including the
 split R-hat of the derived quantities. (`outputs/who/tables/T3_bayes_seed_sensitivity*.csv`,
 `T3_bayes_longchain*.csv`, `T3_bayes_derived_rhat.csv`)
-
-**S5 Table. Retrospective GBCI check, all models, splits and calibration bins.**
-(`outputs/{who,gbd}/tables/T9_retro_scores.csv`, `T9b_retro_calibration.csv`)
 
 **S6 Table. Required annual decline by country, WHO and GBD.**
 (`outputs/{who,gbd}/tables/T8_required_decline.csv`)
