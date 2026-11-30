@@ -148,8 +148,9 @@ Azerbaijan, Kazakhstan). In the T7b fit restricted to the 62 shared countries, a
 pass.
 
 **Seed sensitivity of the main WHO projection** (`T3_bayes_seed_sensitivity.csv`, per
-country; `T3_bayes_seed_sensitivity_counts.csv`). The main fit was refitted with seeds 1
-and 2, all other settings frozen. Both refits also miss the target: max R-hat 1.063 (seed
+country; `T3_bayes_seed_sensitivity_counts.csv`). This check was **added after the
+convergence results above were seen** (post hoc; it was not planned before the test run).
+The main fit was refitted with seeds 1 and 2, all other settings frozen. Both refits also miss the target: max R-hat 1.063 (seed
 1, 91 parameters flagged) and 1.207 (seed 2, 137 flagged), both at `sigma_slope[GEO]`.
 
 | Seed | On track 2030 | On track 2040 | Countries converged | On track among converged (2030 / 2040) |
@@ -163,7 +164,7 @@ probabilities themselves vary little between seeds. Kazakhstan's 2030 probabilit
 from 0.910 to 0.919, and no country that is on track under any seed varies by more than
 0.021 (Georgia 2030). The count changes only
 for countries at the threshold: Israel in 2030 (0.503 with seed 42; 0.490 and 0.488) and
-Georgia in 2040 (0.517; 0.500 and 0.497).
+Georgia in 2040 (0.517; 0.4998 and 0.497).
 
 **Post-freeze sensitivity: long chains.** This analysis was **added after the freeze**. The
 author decided on it after seeing the convergence results above, and it does not change the
@@ -208,7 +209,10 @@ the chains look alike. The on-track calls changed for 1 country with the long ch
 noise scales (`sigma_slope`, `sigma_level`) and the hierarchical scales.
 
 **T1b: accuracy against the pre-registered models (WHO).** Test origins only
-(`tables/T1b_scores_test.csv`: h = 10, the 163 cells of the takeover comparison):
+(`tables/T1b_scores_test.csv`: h = 10, the 163 cells of the takeover comparison). This
+test-origins-only table was **added after the first official run**, so that the
+confirmatory comparison does not mix in the dev origins; its numbers are those the
+takeover rule had already compared:
 
 | Model | MASE | 80% coverage | 95% coverage |
 |---|---|---|---|
@@ -500,35 +504,91 @@ keep their own terms (see the Data table above); the GBD file is not redistribut
 
 ## Reproduce
 
-Requires Python 3.11.
+Requires Python 3.11. Clone the full repository **with its tags**: the pipeline checks that
+the proposed model is frozen against the git tag `bayes-frozen` (see below).
 
+    git clone https://github.com/maxwellqiu/gbci-forecast.git && cd gbci-forecast
+    git fetch --tags
     python3.11 -m venv .venv && . .venv/bin/activate
     pip install -r requirements.lock && pip install -e .
     make test
-    make all DATASET=who          # about 70 seconds on a laptop CPU (Apple M-series)
+    make all-datasets                 # who, eurostat, gbd (if the IHME file is present), crossdataset
+    make longchain DATASET=who        # post-freeze long-chain sensitivity (not part of `all`)
+    make check-reproduction           # old models vs the pre-bayes archive (needs outputs_pre_bayes/)
+
+Run times of the official run on a laptop CPU (Apple M-series), from the `wall_s` of each
+stage in `outputs/<dataset>/manifest.json` and `outputs/cross/manifest.json`:
+
+| Run | Wall time | Mostly |
+|---|---|---|
+| `make all DATASET=who` | about 35 min | backtest (5 bayes fits, about 13 min), project (7 bayes fits of about 3 min: main, `pre2020`, `covid_interp`, `nofill`, the duplicate projection fit, seeds 1 and 2) |
+| `make all DATASET=eurostat` | about 3 min | 3 bayes fits |
+| `make all DATASET=gbd` | about 70 min | 5 bayes backtest fits on 201 countries (about 9 min each), project about 12 min |
+| `make crossdataset` | about 6 min | T7b bayes fits on WHO and GBD (62 countries each) |
+| `make longchain DATASET=who` | about 13 min | the frozen-settings refit (about 3 min) and the long fit (about 9 min); peak memory 6.2 GB |
+
+The design target for the proposed model (spec section 6) was a WHO pipeline under 1 hour;
+the WHO run meets it. Without bayes (`--models` without it) the WHO pipeline takes about
+70 seconds.
 
 `make all` runs the five stages in order; each can also be run on its own
 (`make backtest DATASET=who`) or through the CLI:
 
-    python -m gbci.pipeline {data,backtest,evaluate,project,report,all} \
-        --dataset who|gbd|eurostat [--refresh] [--out DIR] [--models a,b,...]
+    python -m gbci.pipeline {data,backtest,evaluate,project,report,all,crossdataset,longchain} \
+        [--dataset who|gbd|eurostat] [--refresh] [--out DIR] [--models a,b,...] \
+        [--bayes-origins dev|all]
+
+`crossdataset` compares the datasets under `--out` (default `outputs/`). `longchain` refits
+the main WHO bayes projection with longer chains and needs `main_model` = bayes in
+`selection.json`. `--bayes-origins dev` (backtest stage only, `make bayes-dev`) fits only
+bayes, on the WHO development origins 2004 and 2006, into `outputs/who/bayes_dev/`.
+
+**Freeze check.** Fitting bayes on anything but the development origins requires the
+frozen files `src/gbci/config.py` and `src/gbci/models/bayes.py` to be identical to their
+content at the tag `bayes-frozen`. In a full git clone with the tag, git checks that HEAD
+descends from the tag and that the two files equal the tag's and have no uncommitted
+change. Without git or the tag (a Zenodo or GitHub ZIP archive, a shallow clone, a clone
+without `git fetch --tags`), the pipeline instead compares the SHA-256 of the two files with
+`src/gbci/frozen_hashes.json`, written from the tag's blobs
+(`git show bayes-frozen:<path> | shasum -a 256`). Each stage that fits bayes records the
+check in `manifest.json` (`stages.<stage>.bayes_freeze`: `method` git or sha256,
+`tag_ancestor`, `override`, `frozen_files_clean`, `fast` and the `bayes_settings` in force).
+Two environment variables exist for the test suite only and must never be set for real
+results: `GBCI_ALLOW_UNFROZEN=1` skips the freeze check (recorded as `override: true`), and
+`GBCI_BAYES_FAST=1` replaces the frozen sampler settings with one short chain (recorded as
+`fast: true`, with a warning on stderr; per-country convergence flags are then NaN, since
+R-hat needs at least two chains).
 
 The pipeline reads the snapshots pinned in `config.SNAPSHOTS`. `--refresh` downloads new
 dated snapshots from OWID, Eurostat and the World Bank next to them; it refuses to
 overwrite an existing file, and the new files are used only after `config.SNAPSHOTS` is
-edited to name them. CI runs the tests on Ubuntu with CPU-only torch; the hybrid and MLP
-results may differ in the last digits across operating systems and CPUs. Outputs go to
-`outputs/<dataset>/`:
+edited to name them (which, since `config.py` is frozen, also stops bayes from running).
+CI runs the tests on Ubuntu with CPU-only torch; the hybrid and MLP results may differ in
+the last digits across operating systems and CPUs. Outputs go to `outputs/<dataset>/`:
 
 | Stage | Files |
 |---|---|
 | `data` | `clean_long.csv` (log rate), `clean_long_nofill.csv` (same, without gap filling), `exclusions.csv`, `imputations.csv`, `groups.csv` |
-| `backtest` | `backtest_h10.csv` (all models; `backtest_h3.csv` for eurostat), `backtest_h15.csv` (long-horizon supplement, who only) |
-| `evaluate` | `tables/T1_scores.csv` (MAE, RMSE, sMAPE, MASE, 80/95% coverage at h = 1, 5, 10; eurostat h = 1, 2, 3), `tables/T2_dm.csv` (country-level Diebold–Mariano-type tests against the selected model and drift, with Holm-adjusted p), `tables/T4_hybrid.csv`, `tables/T5_long_h.csv`, `selection.json`; for h >= 10, the retrospective GBCI check `retro_probs.csv`, `tables/T9_retro_scores.csv`, `tables/T9b_retro_calibration.csv` |
+| `backtest` | `backtest_h10.csv` (all models; `backtest_h3.csv` for eurostat), `backtest_h15.csv` (long-horizon supplement, who only), `retro_probs.csv` (h >= 10) |
+| `evaluate` | `tables/scores_by_h.csv` (every horizon), `tables/T1_scores.csv` (MAE, RMSE, sMAPE, MASE, 80/95% coverage at h = 1, 5, 10; eurostat h = 1, 2, 3), `tables/T2_dm.csv` (country-level Diebold–Mariano-type tests against the selected model and drift, with Holm-adjusted p), `tables/T4_hybrid.csv`, `tables/T5_long_h.csv`, `selection.json`; for h >= 10, the retrospective GBCI check `tables/T9_retro_scores.csv`, `tables/T9b_retro_calibration.csv` (and `retro_probs.csv` is rewritten) |
 | `project` | `tables/T3_assessment_{main,second_best,pre2020,covid_interp,nofill}.csv`, `tables/T3b_sensitivity_agreement.csv`, `tables/T8_required_decline.csv`, `projection_main.csv` |
-| bayes (when in the model set) | backtest: `bayes_diagnostics.csv`; evaluate: `tables/T1b_scores_with_bayes.csv` (all origins, dev + test), `tables/T2b_dm_bayes.csv` (all origins), and for who `tables/T1b_scores_test.csv` (test origins, takeover cells), `tables/T1b_takeover_by_origin_subset.csv` and the `takeover` block in `selection.json`; project: `tables/T3_assessment_{bayes,preregistered}.csv` (bayes tables carry `max_rhat` and `bayes_converged` per country), after a takeover also the pre-registered model's `tables/T3_preregistered_{pre2020,covid_interp,nofill}.csv` and `tables/T3b_preregistered_agreement.csv`, `tables/T3_bayes_seed_sensitivity.csv` and `_counts.csv` (when bayes is the main model), `bayes_diagnostics_project.csv`; `make longchain DATASET=who` (post-freeze, not part of `all`): `tables/T3_bayes_longchain.csv`, `_counts.csv`, `tables/T3_bayes_derived_rhat.csv` |
-| `report` | `figures/F1`–`F6` (trajectories, MASE by horizon, coverage, on-track probability by region, fan charts, sensitivity) |
-| every stage | `manifest.json` (git commit, snapshot sha256, Python and package versions) |
+| bayes (when in the model set) | backtest: `bayes_diagnostics.csv`; evaluate: `tables/T1b_scores_with_bayes.csv` (all origins, dev + test), `tables/T2b_dm_bayes.csv` (all origins), and for who `tables/T1b_scores_test.csv` (test origins, takeover cells), `tables/T1b_takeover_by_origin_subset.csv` and the `takeover` block in `selection.json`; project: `tables/T3_assessment_{bayes,preregistered}.csv` (bayes tables carry `max_rhat` and `bayes_converged` per country), after a takeover also the pre-registered model's `tables/T3_preregistered_{pre2020,covid_interp,nofill}.csv` and `tables/T3b_preregistered_agreement.csv`, `tables/T3_bayes_seed_sensitivity.csv` and `_counts.csv` (when bayes is the main model), `bayes_diagnostics_project.csv`; `make longchain DATASET=who` (post-freeze, not part of `all`): `tables/T3_bayes_longchain.csv`, `_counts.csv`, `tables/T3_bayes_derived_rhat.csv`, and rows `longchain` in `bayes_diagnostics_project.csv` |
+| `report` | `figures/F1`–`F6` (trajectories, MASE by horizon, coverage, on-track probability by region, fan charts, sensitivity), `F8_required_vs_recent.png` (required against recent decline) and `F9_retro_calibration.png` (retrospective check calibration); figures whose inputs are missing are skipped |
+| `crossdataset` | `outputs/cross/`: `T6_ranks.csv`, `T6b_rank_agreement.csv`, `T7_who_vs_gbd.json`, `F7_who_vs_gbd_p.png`, `T7b_same_model.csv`, `T7b_assess_<model>_<dataset>.csv`, `bayes_diagnostics_cross.csv` |
+| every stage | `manifest.json` (git commit, snapshot sha256, Python and package versions; per stage the finish time, commit, `wall_s` and, when bayes was fitted, `bayes_freeze`; for `longchain` also its settings, fit times and `main_refit_identical`) |
+
+Each stage first deletes the files it owns (`STAGE_OUTPUTS` in `src/gbci/pipeline.py`), so
+re-running a stage with other models or options leaves no stale file behind; for example,
+a re-run without bayes removes every bayes table. The one carry-over is the long-chain
+output: the project stage keeps `T3_bayes_longchain*.csv`, `T3_bayes_derived_rhat.csv` and
+the `longchain` diagnostics rows only while the main model is still bayes, and removes them
+otherwise. They are the output of `make longchain`, which refits the main fit and records in
+its manifest whether that refit reproduces `T3_assessment_main.csv` (`main_refit_identical`).
+
+The project stage fits the main bayes model twice: once for the assessment
+(`T3_assessment_main.csv`) and once for `projection_main.csv` (the F1 and F5 paths). Both
+fits use the same data, seed 42 and frozen settings, and the chains run sequentially, so on
+one machine the second fit repeats the first; its diagnostics are not saved separately.
 
 In `T2_dm.csv`, `mean_loss_diff_model_minus_ref` is the mean over countries of
 loss(`model`) − loss(`reference`) on the rate scale (squared or absolute error, column
@@ -555,13 +615,24 @@ and `src/gbci/config.py`) before any projection was run, and is not tuned afterw
    as a sensitivity analysis.
 
 The `hybrid` model is never a candidate. The rule is applied as written even when the
-margin is small (see the ARIMA note above). Each country's on-track probability is the
-selected model's predictive probability that the 2030 or 2040 rate is below
-`baseline x 0.975^(year - 2020)`, treating the forecast as Gaussian on the log scale.
-The 2020 baseline is the selected model's point forecast for 2020, fitted only on each
-country's data up to and including 2019, for every country (whether or not 2020 is
-observed). It is not the single observed 2020 value, which is noisier and may be
-affected by COVID-19.
+margin is small (see the ARIMA note above). For the candidate models, each country's
+on-track probability is the model's predictive probability that the 2030 or 2040 rate is
+below `baseline x 0.975^(year - 2020)`, treating the forecast as Gaussian on the log scale.
+Their 2020 baseline is the model's point forecast for 2020, fitted only on each country's
+data up to and including 2019, for every country (whether or not 2020 is observed). It is
+not the single observed 2020 value, which is noisier and may be affected by COVID-19.
+
+The proposed model `bayes` was added later and is never a candidate: `best` and `second`
+are computed exactly as above. It can replace `best` as the main model on WHO only, by the
+takeover rule fixed before its test run (on the WHO test origins 2008, 2010 and 2012 at
+h = 10, on the same cells: MASE at most 1.05 times the ensemble's, 95% coverage no further
+from 0.95, and a Brier score no higher in the retrospective check). That rule passed, so
+the main WHO model is `bayes` (`main_model` in `selection.json`). Its on-track probability
+is computed from posterior draws rather than a Gaussian approximation: per draw, the 2020
+baseline is the smoothed latent level μ[c, 2020] of the same fit, and the probability is
+the share of draws whose 2030 or 2040 log rate is at or below the target. The
+pre-registered selection (the ensemble) is kept as the `preregistered` sensitivity
+analysis.
 
 ## Repository map
 
@@ -573,15 +644,23 @@ affected by COVID-19.
       metrics.py       MAE, RMSE, sMAPE, MASE scale, coverage
       models/          linear and statsforecast baselines, global LightGBM and MLP with
                        pooled conformal intervals, SARIMA+LSTM hybrid, ensemble, registry
-      evaluate.py      scoring, country-level DM test, model selection
+      models/bayes.py  the proposed hierarchical Bayesian model (frozen at `bayes-frozen`)
+      frozen_hashes.json  SHA-256 of the frozen files at the tag (freeze check without git)
+      evaluate.py      scoring, country-level DM test, model selection, takeover rule
+      retro.py         retrospective GBCI check (samples, probabilities, Brier, calibration)
+      decline.py       required annual decline against the recent trend (T8)
+      crossval.py      cross-dataset rank agreement and WHO-vs-GBD comparisons (T6, T7, T7b)
       project.py       2030/2040 projection, on-track assessments and sensitivity analyses
       manifest.py      run provenance (manifest.json)
       target.py        GBCI target ratio and on-track probability
-      pipeline.py      command-line stages
+      pipeline.py      command-line stages, freeze check, stage-owned output files
       report.py        figures
+    scripts/check_reproduction.py  old models' results against the pre-bayes archive
     tests/             pytest suite (no-leakage, metrics, target, pipeline smoke test)
     data/raw/          dated data snapshots
-    docs/              design spec, implementation plan, literature check
+    docs/              design specs, implementation plans, literature check,
+                       bayes-dev-log.md and bayes-dev/ (development runs of the proposed model)
+    paper/             manuscript (pandoc Markdown), references, citation style
 
 ## Limitations
 
@@ -602,6 +681,9 @@ approximation and the fixed baseline above apply only to the other models. Sever
 fits miss the convergence target, including the WHO test origin 2012 (R-hat 3.21) and the
 main WHO projection fit (R-hat 1.14). In that fit only 2 of 62 countries pass the
 per-country convergence flag, and no on-track country does. A post-freeze refit with
-longer chains raises that count to 45 but still misses the target; see the result summary. `src/gbci/config.py` and
-`src/gbci/models/bayes.py` are frozen at the git tag `bayes-frozen`. Any edit to them,
-committed or not, makes the pipeline refuse to run bayes.
+longer chains raises that count to 45 but still misses the target; see the result
+summary. The seed refits, the long-chain refit and the test-origins-only T1b table were
+added after results were seen. `src/gbci/config.py` and `src/gbci/models/bayes.py` are
+frozen at the git tag `bayes-frozen`. Any edit to them, committed or not, makes the
+pipeline refuse to run bayes (checked with git, or with `src/gbci/frozen_hashes.json`
+without git; see Reproduce).

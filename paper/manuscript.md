@@ -348,7 +348,8 @@ pre-registered selection, exactly as in the pre-registered analysis, and compare
 own main assessment. Agreement with the main
 analysis is reported as the share of countries with the same call, Cohen's kappa
 [@cohen1960] and the Pearson correlation of probabilities. The main fit of the proposed
-model was also repeated with seeds 1 and 2, all other settings frozen.
+model was also repeated with seeds 1 and 2, all other settings frozen; this seed check was
+added after the convergence results of the test run were seen.
 
 *Post-freeze analysis.* After seeing that the main fit missed the convergence target, the
 author decided to refit it with longer chains (4 chains of 4,000 warm-up and 8,000
@@ -414,7 +415,8 @@ WHO pipeline runs in about 70 seconds on a laptop CPU; one fit of the proposed m
 WHO data took about 190 seconds. The pipeline refuses to run the proposed model if its
 frozen files differ from the `bayes-frozen` tag, and every non-Bayesian backtest result and
 the pre-registered selection were checked to reproduce the run made before the proposed
-model was added. [who/manifest]
+model was added. Without git metadata (for example, in the archived release) the frozen
+files are checked against SHA-256 hashes recorded from the tag. [who/manifest]
 
 # Results
 
@@ -503,7 +505,9 @@ absolute error p = 0.0014; Wilcoxon p = 0.0010 and 0.0030).
 [who/T1b_scores_test, who/T1b_scores_with_bayes, who/T2b_dm_bayes]
 
 **Table 3. Accuracy at h = 10 on the WHO test origins 2008, 2010 and 2012 (163 cells, the
-cells of the takeover comparison).**
+cells of the takeover comparison).** This test-origins-only table was added after the
+first official run, so that the comparison does not mix in the development origins; it
+reports the cells the takeover rule had already compared.
 
 | Model | MASE | 80% coverage | 95% coverage |
 |---|---|---|---|
@@ -707,7 +711,8 @@ are in S5 Table.
 [who/T3_bayes_seed_sensitivity, who/T3_bayes_longchain, who/T3_bayes_derived_rhat]
 
 **Table 9. On-track counts and convergence of the main WHO fit across seeds and run
-lengths.** The long-chain refit was decided after the convergence results were seen.
+lengths.** The seed refits (seeds 1 and 2) and the long-chain refit were both added after
+the convergence results were seen.
 
 | Fit | On track 2030 / 2040 | Countries converged | On track and converged, 2030 / 2040 |
 |---|---|---|---|
@@ -953,8 +958,9 @@ with the pre-registered ensemble, every on-track call did.
 
 Finally, several analyses were added after results were seen and should be read as
 exploratory: the same-model comparison of WHO and GBD (Table 10), the takeover by origin
-subset (Table 4, all rows but the first), the long-chain refit and the baseline-level
-R-hat.
+subset (Table 4, all rows but the first), the seed refits and the long-chain refit
+(Table 9), the baseline-level R-hat, and the test-origins-only accuracy table (Table 3),
+which was added after the first official run.
 
 ## Future work
 
