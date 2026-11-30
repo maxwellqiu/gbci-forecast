@@ -126,8 +126,10 @@ what happened ten years later.
 
 **Main dataset (WHO).** We used national female age-standardised breast-cancer death rates
 (per 100,000) from the WHO Mortality Database, as published by Our World in Data
-(snapshot of 27 November 2026, 1950–2024). [CHECK: the standard population used for
-these rates.] Countries were included if they had an ISO3 code, a contiguous run of at
+(snapshot of 27 November 2026, 1950–2024). The WHO Mortality Database age-standardises
+these rates to the WHO World Standard Population for 2000–2025 [@ahmad2001]; WHO has
+announced a revised 2026 standard population for future calculations [@who2026stdpop].
+Countries were included if they had an ISO3 code, a contiguous run of at
 least 30 years ending at their last observed year, and a last observed year of 2018 or
 later. Internal gaps of up to two years were filled by log-linear interpolation before the
 run length was measured. Of 117 candidate series, 62 countries qualified; 49 were too
@@ -901,7 +903,10 @@ trend is from the path.
 
 This study has several limitations. First, we modelled all-age age-standardised rates.
 Without age-specific data we cannot separate period effects from cohort effects or from
-changes in the age structure inside the standardised rate.
+changes in the age structure inside the standardised rate. The rates also depend on the
+standard population: WHO has announced a revised standard for 2026–2050 [@who2026stdpop],
+and rates on that standard are not comparable with ours, although the target is a relative
+decline within each country rather than a level.
 
 Second, the proposed model was proposed after the pre-registered analysis, and its design
 was informed by that analysis. When it was designed, the pre-registered backtest results
