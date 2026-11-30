@@ -32,9 +32,13 @@ INCOME_COLORS = dict(zip(INCOME_ORDER, ["#d7191c", "#fdae61", "#2ca5a0", "#1f2f7
 UNCLASSIFIED = "#9c9c9c"
 RATE_LABEL = "Deaths per 100,000 women\n(age-standardised)"
 
+# PLOS ONE figure rules: Arial (Liberation Sans is metric-compatible), text 8-12 pt,
+# width at most 7.5 in and height at most 8.75 in at 300 dpi.
+MAX_WIDTH_IN, MAX_HEIGHT_IN = 7.5, 8.75
 plt.rcParams.update({
-    "font.size": 8, "axes.titlesize": 9, "axes.labelsize": 8, "legend.fontsize": 7,
-    "xtick.labelsize": 7, "ytick.labelsize": 7, "axes.edgecolor": INK2,
+    "font.family": "sans-serif", "font.sans-serif": ["Arial", "Liberation Sans", "DejaVu Sans"],
+    "font.size": 8, "axes.titlesize": 9, "axes.labelsize": 8, "legend.fontsize": 8,
+    "xtick.labelsize": 8, "ytick.labelsize": 8, "axes.edgecolor": INK2,
     "axes.labelcolor": INK, "text.color": INK, "xtick.color": INK2, "ytick.color": INK2,
     "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True,
     "grid.color": GRID, "grid.linewidth": 0.6, "axes.axisbelow": True,
@@ -60,7 +64,7 @@ def _sample(codes, n: int) -> list[str]:
     return pick[:n]
 
 
-def _grid(n: int, ncol: int, w: float = 2.3, h: float = 1.9):
+def _grid(n: int, ncol: int, w: float = 1.8, h: float = 1.7):
     nrow = math.ceil(n / ncol)
     fig, axes = plt.subplots(nrow, ncol, figsize=(w * ncol, h * nrow), squeeze=False)
     for ax in axes.flat[n:]:
@@ -104,7 +108,7 @@ def fig_trajectories(out: Path, long_df: pd.DataFrame, proj: pd.DataFrame | None
 
 def fig_mase_by_h(out: Path, scores: pd.DataFrame, best: str | None):
     """F2: mean MASE by forecast horizon, one line per candidate."""
-    fig, ax = plt.subplots(figsize=(6, 3.6))
+    fig, ax = plt.subplots(figsize=(5.4, 3.4))
     for m in [m for m in CANDIDATES if m in set(scores.model)]:
         g = scores[scores.model == m].sort_values("h")
         _model_line(ax, m, g.h, g.mase, best)
@@ -120,20 +124,20 @@ def fig_mase_by_h(out: Path, scores: pd.DataFrame, best: str | None):
 
 def fig_coverage(out: Path, scores: pd.DataFrame, best: str | None):
     """F3: empirical coverage of the 80% and 95% intervals by horizon."""
-    fig, axes = plt.subplots(1, 2, figsize=(8, 3.4), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(6.0, 3.2), sharey=True)
     models = [m for m in CANDIDATES if m in set(scores.model)]
     for ax, lv in zip(axes, (80, 95)):
         for m in models:
             g = scores[scores.model == m].sort_values("h")
             _model_line(ax, m, g.h, g[f"cov{lv}"], best)
         ax.axhline(lv / 100, color=INK, lw=0.9, ls=":")
-        ax.set_title(f"{lv}% interval (dotted line = nominal {lv / 100:.2f})", loc="left")
+        ax.set_title(f"{lv}% interval", loc="left")
         ax.set_xlabel("Forecast horizon h (years)")
         ax.set_xticks(sorted(scores.h.unique()))
     axes[0].set_ylabel("Empirical coverage")
     axes[0].set_ylim(0, 1.02)
     axes[1].legend(loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
-    fig.suptitle("Backtest interval calibration", x=0.01, ha="left")
+    fig.suptitle("Backtest interval calibration (dotted line = nominal level)", x=0.01, ha="left")
     fig.tight_layout()
     return _save(fig, out / "figures" / "F3_coverage.png")
 
@@ -170,7 +174,7 @@ def fig_prob_by_group(out: Path, main: pd.DataFrame, groups: pd.DataFrame, year:
 def fig_fan_charts(out: Path, long_df: pd.DataFrame, proj: pd.DataFrame, main: pd.DataFrame):
     """F5: fan charts (80/95% bands) for six countries with the GBCI target path."""
     codes = _sample(set(proj.unique_id) & set(main.unique_id), 6)
-    fig, axes = _grid(len(codes), 3, w=2.6, h=2.1)
+    fig, axes = _grid(len(codes), 3, w=2.4, h=2.1)
     step = math.log(1 - ANNUAL_REDUCTION)
     for ax, c in zip(axes, codes):
         g = long_df[(long_df.unique_id == c) & (long_df.ds >= 1990)].sort_values("ds")
@@ -194,8 +198,8 @@ def fig_fan_charts(out: Path, long_df: pd.DataFrame, proj: pd.DataFrame, main: p
                plt.Rectangle((0, 0), 1, 1, color=BLUE, alpha=0.30, lw=0, label="80% interval"),
                plt.Rectangle((0, 0), 1, 1, color=BLUE, alpha=0.15, lw=0, label="95% interval"),
                Line2D([], [], color=ORANGE, lw=1.1, ls="--", marker="o", ms=4, label="GBCI target path")]
-    fig.legend(handles=handles, loc="lower center", ncol=5, frameon=False, bbox_to_anchor=(0.5, -0.03))
-    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(0.5, -0.06))
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
     return _save(fig, out / "figures" / "F5_fan_charts.png")
 
 
@@ -225,7 +229,7 @@ def fig_sensitivity(out: Path, main: pd.DataFrame, others: list[tuple[str, pd.Da
                     year: int):
     """F6: p_on_track at ``year``, main assessment against each sensitivity analysis."""
     ncol = min(len(others), 2)
-    fig, axes = _grid(len(others), ncol, w=3.4, h=3.5)
+    fig, axes = _grid(len(others), ncol, w=3.3, h=3.4)
     m = main[main.year == year].set_index("unique_id").p_on_track
     for ax, (label, df) in zip(axes, others):
         o = df[df.year == year].set_index("unique_id").p_on_track
@@ -238,7 +242,7 @@ def fig_sensitivity(out: Path, main: pd.DataFrame, others: list[tuple[str, pd.Da
         for k, (c, r) in enumerate(far.iterrows()):  # alternate sides so close neighbours don't overlap
             ax.annotate(c, (r.main, r.alt), xytext=(4 if k % 2 == 0 else -4, 2),
                         ha="left" if k % 2 == 0 else "right", textcoords="offset points",
-                        fontsize=6, color=INK2)
+                        fontsize=7, color=INK2)
         ax.set_title(panel_title(label, assessment_agreement(main, df, year=year)), loc="left")
         ax.set_xlim(-0.03, 1.03)
         ax.set_ylim(-0.03, 1.03)
@@ -328,20 +332,20 @@ def plot_required_vs_recent(table: pd.DataFrame, groups: pd.DataFrame, path: Pat
     t = t.sort_values(["region", "unique_id"]).reset_index(drop=True)
     n = len(t)
     y = np.arange(n)[::-1]
-    fig, ax = plt.subplots(figsize=(6, max(3.0, 0.22 * n + 1.5)))
+    fig, ax = plt.subplots(figsize=(6, max(3.0, 0.125 * n + 1.0)))
     ax.axvline(0, color=GRID, lw=1)
-    ax.axvline(-2.5, color=GRID, lw=1, ls="--")
+    ax.axvline(-2.5, color=INK2, lw=0.8, ls="--")
     ax.errorbar(t.recent_pct, y, xerr=[t.recent_pct - t.recent_lo, t.recent_hi - t.recent_pct],
                 fmt="o", ms=3.5, color=BLUE, elinewidth=0.8, capsize=0, zorder=2)
     ax.scatter(t.req_2040_pct, y, marker="x", s=22, color="black", zorder=3)
     ax.set_yticks(y)
-    ax.set_yticklabels([f"{u} ({r})" for u, r in zip(t.unique_id, t.region)], fontsize=6)
+    ax.set_yticklabels([f"{u} ({r})" for u, r in zip(t.unique_id, t.region)], fontsize=7)
     ax.set(xlabel="Annual change in mortality rate (%)",
            title="Recent change (dot, 95% CI) vs required for 2040 (x)")
     ax.legend(handles=[Line2D([], [], marker="o", color=BLUE, ls="", label="recent (last 10 obs.)"),
                        Line2D([], [], marker="x", color="black", ls="", label="required by 2040"),
-                       Line2D([], [], color=GRID, ls="--", label="-2.5% target")],
-              fontsize=6, loc="best", frameon=False)
+                       Line2D([], [], color=INK2, lw=0.8, ls="--", label="-2.5% target")],
+              fontsize=7, loc="best", frameon=False)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
     _save(fig, path)
@@ -358,7 +362,7 @@ def plot_retro_calibration(table: pd.DataFrame, path: Path) -> None:
     t = t[t.n > 0]
     present = list(dict.fromkeys(table["split"])) if "split" in table.columns else ["all"]
     splits = [x for x in SPLIT_ORDER if x in present] + [x for x in present if x not in SPLIT_ORDER]
-    fig, axes = plt.subplots(1, len(splits), figsize=(3.3 * len(splits) + 1.2, 3.4),
+    fig, axes = plt.subplots(1, len(splits), figsize=(2.1 * len(splits) + 0.4, 2.6),
                              squeeze=False)
     models = list(dict.fromkeys(table.model))
     for ax, sp in zip(axes.flat, splits):
@@ -370,14 +374,17 @@ def plot_retro_calibration(table: pd.DataFrame, path: Path) -> None:
                 continue
             col = MODEL_COLORS.get(m, plt.cm.tab10(k % 10))
             ax.plot(gm.mean_p, gm.frac_pos, color=col, lw=0.8, alpha=0.6, zorder=2)
-            ax.scatter(gm.mean_p, gm.frac_pos, s=12 + 4 * gm.n, color=col, alpha=0.8,
+            ax.scatter(gm.mean_p, gm.frac_pos, s=6 + 1.2 * gm.n, color=col, alpha=0.8,
                        edgecolors="white", linewidths=0.6, zorder=3,
                        label=m if sp == splits[0] else None)
         ax.set(xlim=(-0.03, 1.03), ylim=(-0.03, 1.03), xlabel="Mean predicted p(on track)",
                title=f"{sp} origins")
         ax.set_aspect("equal")
     axes.flat[0].set_ylabel("Observed share on track")
-    handles, labels = axes.flat[0].get_legend_handles_labels()
+    shown = [m for m in models if not t[t.model == m].empty]
+    handles = [Line2D([], [], marker="o", ls="", ms=5, color=MODEL_COLORS.get(m, plt.cm.tab10(k % 10)),
+                      label=m) for k, m in enumerate(models) if m in shown]
+    labels = [h.get_label() for h in handles]
     if handles:
         axes.flat[-1].legend(handles, labels, loc="upper left", bbox_to_anchor=(1.02, 1),
                              frameon=False, title="model (point area ~ n)")

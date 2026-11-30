@@ -1,5 +1,5 @@
 .PHONY: install test data backtest evaluate project report all crossdataset all-datasets \
-	bayes-dev check-reproduction longchain
+	bayes-dev check-reproduction longchain submission
 
 DATASET ?= who
 PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python)
@@ -42,3 +42,8 @@ REPRO_OLD ?= outputs_pre_bayes
 REPRO_NEW ?= outputs
 check-reproduction:
 	$(PYTHON) scripts/check_reproduction.py $(REPRO_OLD) $(REPRO_NEW)
+
+# PLOS ONE submission files (Manuscript.docx, Fig*.tif, S*_Table.xlsx) into submission/.
+# Needs pandoc and openpyxl (pip install openpyxl==3.1.5); run after the pipeline.
+submission:
+	$(PYTHON) scripts/build_submission.py
