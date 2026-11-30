@@ -1,0 +1,9 @@
+{
+  "tag": "bayes-frozen",
+  "commit": "c1417813f2a1665b1dd3c8ddf7ad624114029626",
+  "how": "git show bayes-frozen:<path> | shasum -a 256",
+  "sha256": {
+    "src/gbci/models/bayes.py": "d8a6883574d5001d01552b14b3eebdf34abcca39adb7599effd178d75320f07a",
+    "src/gbci/config.py": "7127511e3dcce1523a490264d92cd7be6705a077dca44193e69c01ed10bdc8a9"
+  }
+}

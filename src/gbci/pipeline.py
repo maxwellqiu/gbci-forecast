@@ -16,13 +16,18 @@ and a takeover recorded in ``selection.json`` falls back to the pre-registered b
 Fitting it on anything but the development origins (``--bayes-origins dev``, backtest only)
 requires a commit at or after the git tag ``bayes-frozen`` whose FROZEN_FILES
 (``models/bayes.py``, ``config.py``) are identical to the tag and have no uncommitted
-changes (spec 5.3); ``GBCI_ALLOW_UNFROZEN=1`` bypasses that check in tests. Every stage that
-fits bayes records the freeze state in ``manifest.json`` (``stages.<stage>.bayes_freeze``).
-``GBCI_BAYES_FAST=1`` shortens the fits (tests and CI only). ``longchain`` (not part of
-``all``) is a post-freeze sensitivity analysis: the main bayes projection refitted with longer
-chains, every other setting frozen (``stage_longchain``).
+changes (spec 5.3). Without git or the tag (a release archive, a shallow clone) the files are
+checked against the SHA-256 hashes in FROZEN_HASHES instead. ``GBCI_ALLOW_UNFROZEN=1``
+bypasses that check in tests. Every stage that fits bayes records the freeze state, the
+check's method, whether ``GBCI_BAYES_FAST=1`` (tests and CI only: short single-chain fits) is
+on and the bayes settings in force in ``manifest.json`` (``stages.<stage>.bayes_freeze``);
+every stage records its wall time (``wall_s``). Each stage deletes the files it owns
+(STAGE_OUTPUTS) before writing. ``longchain`` (not part of ``all``) is a post-freeze
+sensitivity analysis: the main bayes projection refitted with longer chains, every other
+setting frozen (``stage_longchain``).
 """
 import argparse
+import json
 import math
 import os
 import subprocess
@@ -51,7 +56,7 @@ from gbci.project import (
     assess_bayes, bayes_seed_sensitivity, longchain_comparison, preregistered_sensitivity,
     project, run_assessments, sensitivity_agreement,
 )
-from gbci.manifest import REPO, update_manifest
+from gbci.manifest import REPO, sha256, update_manifest
 from gbci.retro import retro_calibration, retro_probs_gaussian, retro_samples, retro_scores
 from gbci.sources import eurostat_status_counts, fetch_eurostat, load_long, snapshot_path
 
@@ -61,6 +66,7 @@ LONG_REPORT_H = (1, 5, 10)
 END_YEAR = max(CHECKPOINTS)
 FREEZE_TAG = "bayes-frozen"
 FROZEN_FILES = ("src/gbci/models/bayes.py", "src/gbci/config.py")  # relative to REPO
+FROZEN_HASHES = "src/gbci/frozen_hashes.json"  # their SHA-256 at the tag (relative to REPO)
 NO_IMPUTATIONS = pd.DataFrame(columns=["unique_id", "ds", "bridge_end"])
 BAYES_SENSITIVITY_SEEDS = (1, 2)  # refits of the main bayes assessment (seed 42 is the main)
 # Post-freeze sensitivity (the author's decision after seeing the Task 8 convergence results):
@@ -74,6 +80,47 @@ def longchain_settings() -> dict:
     s = bayes_settings()
     s.update(LONGCHAIN_FAST if os.environ.get("GBCI_BAYES_FAST") == "1" else LONGCHAIN)
     return s
+
+
+# Files each stage writes, as globs relative to the dataset directory (``<out>/cross`` for
+# crossdataset; ``bayes_dev`` is the backtest stage with ``--bayes-origins dev``). Every stage
+# deletes the files it owns before writing (``clear_stage_outputs``), so a re-run with other
+# models or inputs leaves no stale file behind. The data stage always writes the same fixed
+# set of files. One documented carry-over: the long-chain outputs (LONGCHAIN_OUTPUTS, and the
+# "longchain" rows of bayes_diagnostics_project.csv) belong to the longchain stage, and the
+# project stage keeps them only while the main model is still bayes (the long-chain stage
+# refits that main fit; it checks that its frozen-settings refit reproduces
+# T3_assessment_main.csv and records the result in the manifest).
+LONGCHAIN_OUTPUTS = ("tables/T3_bayes_longchain.csv", "tables/T3_bayes_longchain_counts.csv",
+                     "tables/T3_bayes_derived_rhat.csv")
+STAGE_OUTPUTS = {
+    "backtest": ("backtest_h*.csv", "retro_probs.csv", "bayes_diagnostics.csv"),
+    "bayes_dev": ("bayes_dev/backtest_h*.csv", "bayes_dev/retro_probs.csv",
+                  "bayes_dev/bayes_diagnostics.csv"),
+    "evaluate": ("selection.json", "tables/scores_by_h.csv", "tables/T1_scores.csv",
+                 "tables/T1b_*.csv", "tables/T2_dm.csv", "tables/T2b_*.csv",
+                 "tables/T4_hybrid.csv", "tables/T5_long_h.csv", "tables/T9_retro_scores.csv",
+                 "tables/T9b_retro_calibration.csv"),
+    "project": ("projection_main.csv", "bayes_diagnostics_project.csv", "tables/T3_*.csv",
+                "tables/T3b_*.csv", "tables/T8_required_decline.csv"),
+    "report": ("figures/F*.png",),
+    "longchain": LONGCHAIN_OUTPUTS,
+    "crossdataset": ("T6_ranks.csv", "T6b_rank_agreement.csv", "T7_who_vs_gbd.json",
+                     "F7_who_vs_gbd_p.png", "T7b_*.csv", "bayes_diagnostics_cross.csv"),
+}
+
+
+def clear_stage_outputs(d: Path, stage: str, keep=()) -> list[Path]:
+    """Delete the files ``stage`` owns (STAGE_OUTPUTS) under ``d``, except those in ``keep``
+    (paths relative to ``d``). Returns the deleted paths."""
+    keep = {Path(k) for k in keep}
+    gone = []
+    for pattern in STAGE_OUTPUTS[stage]:
+        for f in sorted(Path(d).glob(pattern)):
+            if f.is_file() and f.relative_to(d) not in keep:
+                f.unlink()
+                gone.append(f)
+    return gone
 
 
 class PipelineError(Exception):
@@ -164,6 +211,15 @@ def _git_ok(*args: str) -> bool:
     return r.returncode == 0
 
 
+def _git_out(*args: str) -> str | None:
+    """stdout of ``git *args`` in this code's repository, or None if it fails."""
+    try:
+        r = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
 def _is_frozen(tag: str = FREEZE_TAG) -> bool:
     """True if ``tag`` names HEAD or an ancestor of HEAD in this code's repository."""
     return _git_ok("merge-base", "--is-ancestor", tag, "HEAD")
@@ -178,15 +234,60 @@ def _frozen_files_clean(tag: str = FREEZE_TAG) -> bool:
             and _git_ok("diff", "--quiet", "--cached", "HEAD", *files))
 
 
-def freeze_state() -> dict[str, bool]:
-    """The ``bayes_freeze`` manifest record: HEAD descends from the tag, the env override
-    ``GBCI_ALLOW_UNFROZEN=1`` is set, the frozen files match the tag and are committed."""
-    return {"tag_ancestor": _is_frozen(),
+def _git_freeze_available(tag: str = FREEZE_TAG) -> bool:
+    """True if this code runs from a full (not shallow) git clone that has ``tag``: the
+    freeze is then checked with git. Otherwise (no git, a release archive, a shallow clone or
+    a clone without tags) it is checked with the hashes in FROZEN_HASHES."""
+    return (_git_out("rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}") is not None
+            and _git_out("rev-parse", "--is-shallow-repository") == "false")
+
+
+def _frozen_hashes_match() -> bool:
+    """True if every FROZEN_FILES file has the SHA-256 recorded in FROZEN_HASHES (written from
+    the tag's blobs: ``git show bayes-frozen:<path> | shasum -a 256``). False if the record
+    or a file is missing."""
+    rec_path = REPO / FROZEN_HASHES
+    if not rec_path.exists():
+        return False
+    rec = json.loads(rec_path.read_text()).get("sha256", {})
+    return (set(rec) == set(FROZEN_FILES)
+            and all((REPO / f).exists() and sha256(REPO / f) == rec[f] for f in FROZEN_FILES))
+
+
+def bayes_fast() -> bool:
+    """True if env ``GBCI_BAYES_FAST=1`` shortens the bayes fits (tests and CI only)."""
+    return os.environ.get("GBCI_BAYES_FAST") == "1"
+
+
+def freeze_state() -> dict:
+    """The ``bayes_freeze`` manifest record: how the freeze was checked (``method``: "git", or
+    "sha256" without git or the tag), whether HEAD descends from the tag (None with
+    "sha256"), whether the env override ``GBCI_ALLOW_UNFROZEN=1`` is set, whether the frozen
+    files match the tag (and, with git, are committed), whether ``GBCI_BAYES_FAST=1`` is set
+    (``fast``) and the bayes settings in force (``bayes_settings``). A loud warning goes to
+    stderr when ``fast`` is on: such fits are not the frozen model's."""
+    fast = bayes_fast()
+    if fast:
+        print(f"WARNING: GBCI_BAYES_FAST=1: bayes runs with shortened settings "
+              f"{bayes_settings()}, not the frozen ones (tests and CI only; never for official "
+              "results). The manifest records fast: true", file=sys.stderr)
+    if _git_freeze_available():
+        method, ancestor, clean = "git", _is_frozen(), _frozen_files_clean()
+    else:
+        method, ancestor, clean = "sha256", None, _frozen_hashes_match()
+    return {"method": method, "tag_ancestor": ancestor,
             "override": os.environ.get("GBCI_ALLOW_UNFROZEN") == "1",
-            "frozen_files_clean": _frozen_files_clean()}
+            "frozen_files_clean": clean, "fast": fast, "bayes_settings": bayes_settings()}
 
 
-def require_frozen(what: str) -> dict[str, bool]:
+SUPPORTED_FREEZE = (
+    "Supported: (1) a full git clone with tags (`git clone <url>`, then `git fetch --tags`), "
+    f"at or after the tag {FREEZE_TAG!r}; (2) without git or the tag (a release archive, a "
+    f"shallow clone), {', '.join(FROZEN_FILES)} must match the SHA-256 hashes in "
+    f"{FROZEN_HASHES}.")
+
+
+def require_frozen(what: str) -> dict:
     """Spec 5.3: no bayes results beyond the development origins before the model is frozen,
     and no change to the frozen model files after it. Returns ``freeze_state()``."""
     state = freeze_state()
@@ -194,18 +295,21 @@ def require_frozen(what: str) -> dict[str, bool]:
         print(f"  warning: GBCI_ALLOW_UNFROZEN=1, {what} runs without the {FREEZE_TAG!r} "
               "freeze check (tests only)")
         return state
-    if not state["tag_ancestor"]:
+    if state["method"] == "git" and not state["tag_ancestor"]:
         raise PipelineError(
             f"{what} needs a commit at or after the git tag {FREEZE_TAG!r} (spec 5.3: no "
             f"bayes results beyond the development origins {list(DEV_ORIGINS)} before the "
             "model is frozen). Use --bayes-origins dev for development, or --models without "
-            "bayes; GBCI_ALLOW_UNFROZEN=1 is for tests only")
+            f"bayes; GBCI_ALLOW_UNFROZEN=1 is for tests only. {SUPPORTED_FREEZE}")
     if not state["frozen_files_clean"]:
+        how = ("identical to their content at the git tag "
+               f"{FREEZE_TAG!r}, with no uncommitted changes" if state["method"] == "git" else
+               f"identical to the frozen model (SHA-256 recorded in {FROZEN_HASHES}; no git "
+               f"repository with the tag {FREEZE_TAG!r} was found)")
         raise PipelineError(
-            f"{what} needs {', '.join(FROZEN_FILES)} to be identical to their content at the "
-            f"git tag {FREEZE_TAG!r}, with no uncommitted changes (spec 5.3: the model is not "
+            f"{what} needs {', '.join(FROZEN_FILES)} to be {how} (spec 5.3: the model is not "
             "changed after the freeze). Restore them, or use --models without bayes; "
-            "GBCI_ALLOW_UNFROZEN=1 is for tests only")
+            f"GBCI_ALLOW_UNFROZEN=1 is for tests only. {SUPPORTED_FREEZE}")
     return state
 
 
@@ -346,6 +450,7 @@ def _backtest_bayes_dev(run: Run) -> dict:
     p = run.profile
     long_df = _read_long(run)
     imp = _read_imputations(run)
+    clear_stage_outputs(run.out, "bayes_dev")
     rows, probs, diag = _run_bayes(run, long_df, imp, DEV_ORIGINS, f"dev h{p.horizon}")
     if rows.empty:
         raise PipelineError(f"no eligible bayes folds at the dev origins {list(DEV_ORIGINS)} "
@@ -371,6 +476,7 @@ def stage_backtest(run: Run) -> dict | None:
         freeze = require_frozen(f"the bayes backtest on {run.dataset} origins {list(p.origins)}")
     long_df = _read_long(run)
     imp = _read_imputations(run)
+    clear_stage_outputs(run.out, "backtest")
     bt = _backtest(long_df, run.models, p, p.origins, p.horizon, p.min_train, f"h{p.horizon}", imp)
     bayes_probs = None
     if with_bayes:
@@ -494,6 +600,7 @@ def stage_evaluate(run: Run) -> None:
     p = run.profile
     long_df = _read_long(run)
     bt = _read_backtest(run, p.horizon)
+    clear_stage_outputs(run.out, "evaluate")
     kept_bayes_probs = None  # stored bayes probabilities, kept in retro_probs.csv but unused
     if "bayes" not in run.models and (bt.model == "bayes").any():
         print("  note: bayes is not in the model set; its backtest rows are ignored")
@@ -573,6 +680,7 @@ def stage_project(run: Run) -> dict | None:
     bayes in the model set, bayes is never fitted: a bayes takeover falls back to the
     pre-registered best. Returns the manifest record (``bayes_freeze``) when bayes is fitted."""
     if not run.profile.project:
+        clear_stage_outputs(run.out, "project")
         print(f"[project] {run.dataset}: skipped (no GBCI assessment for this dataset)")
         return
     sel = run.out / "selection.json"
@@ -597,6 +705,11 @@ def stage_project(run: Run) -> dict | None:
     if nofill is None:
         print(f"  nofill: skipped ({nofill_path} not found; run the data stage)")
     imp = _read_imputations(run)
+    # the long-chain outputs refit the main bayes fit: kept only while bayes is the main model
+    carry = main_model == "bayes"
+    diag_path = run.out / "bayes_diagnostics_project.csv"
+    clear_stage_outputs(run.out, "project",
+                        keep=(*(LONGCHAIN_OUTPUTS if carry else ()), diag_path.name))
     kw, diags = bayes_settings(), []
     res = run_assessments(long_df, sel, run.profile, nofill_df=nofill, imputations=imp,
                           main_model=main_model if main_model != best else None, groups=groups,
@@ -607,9 +720,6 @@ def stage_project(run: Run) -> dict | None:
     for name, df in res.items():
         _write(df, run.tables / f"T3_assessment_{name}.csv")
     pre_agree = None
-    for f in run.tables.glob("T3_preregistered_*.csv"):  # stale files from an earlier takeover
-        f.unlink()
-    (run.tables / "T3b_preregistered_agreement.csv").unlink(missing_ok=True)
     if "preregistered" in res:  # takeover: keep the pre-registered model's sensitivity analyses
         pre_tabs, pre_agree = preregistered_sensitivity(long_df, res, best, run.profile,
                                                         nofill_df=nofill, imputations=imp)
@@ -630,7 +740,7 @@ def stage_project(run: Run) -> dict | None:
     _write(path, run.out / "projection_main.csv")
     t8 = required_decline(long_df, imp, res["main"], checkpoints=CHECKPOINTS)
     _write(t8, run.tables / "T8_required_decline.csv")
-    write_project_diagnostics(run.out / "bayes_diagnostics_project.csv", diags)
+    write_project_diagnostics(diag_path, diags, keep_longchain=carry)
     main_ = res["main"]
     on = {y: int((main_[main_.year == y].p_on_track >= 0.5).sum()) for y in CHECKPOINTS}
     n = main_.unique_id.nunique()
@@ -658,18 +768,22 @@ def stage_project(run: Run) -> dict | None:
     return {"bayes_freeze": freeze} if freeze is not None else None
 
 
-def write_project_diagnostics(path: Path, diags: list[pd.DataFrame]) -> None:
-    """Write the project stage's bayes diagnostics to ``path``, keeping any rows of the
-    post-freeze long-chain refit (``analysis == "longchain"``, written by ``stage_longchain``)
-    after them. Without new diagnostics the file is left as it is."""
-    if not diags:
-        return
+def write_project_diagnostics(path: Path, diags: list[pd.DataFrame],
+                              keep_longchain: bool = True) -> None:
+    """Write the project stage's bayes diagnostics to ``path``. With ``keep_longchain`` (the
+    main model is still bayes) any rows of the post-freeze long-chain refit (``analysis ==
+    "longchain"``, written by ``stage_longchain``) already in ``path`` are kept after them.
+    Rows of earlier project runs are dropped, and with nothing to write the file is removed."""
     keep = pd.DataFrame()
-    if path.exists():
+    if keep_longchain and path.exists():
         old = pd.read_csv(path)
         if "analysis" in old:
             keep = old[old.analysis == "longchain"]
-    _write(pd.concat([*diags, keep] if len(keep) else diags, ignore_index=True), path)
+    parts = [*diags, keep] if len(keep) else list(diags)
+    if not parts:
+        path.unlink(missing_ok=True)
+        return
+    _write(pd.concat(parts, ignore_index=True), path)
 
 
 # ---------------------------------------------------------------- report
@@ -677,6 +791,7 @@ def write_project_diagnostics(path: Path, diags: list[pd.DataFrame]) -> None:
 def stage_report(run: Run) -> None:
     from gbci.report import make_report  # matplotlib only when needed
 
+    clear_stage_outputs(run.out, "report")
     written, skipped = make_report(run.out, run.profile)
     print(f"[report] {run.dataset}: {len(written)} figures -> {run.out / 'figures'}"
           + (f"; skipped {', '.join(skipped)}" if skipped else ""))
@@ -704,6 +819,7 @@ def stage_longchain(run: Run) -> dict:
                             f"in {sel} is {read_main_model(sel)!r}")
     freeze = require_frozen(f"the long-chain bayes refit on {run.dataset}")
     long_df, imp, groups = _read_long(run), _read_imputations(run), _read_groups(run)
+    clear_stage_outputs(run.out, "longchain")
     base_kw, long_kw = bayes_settings(), longchain_settings()
     print(f"  [longchain] main settings: {base_kw}")
     print(f"  [longchain] long settings: {long_kw}")
@@ -718,11 +834,15 @@ def stage_longchain(run: Run) -> dict:
                            analysis="longchain")
     wall["longchain_s"] = round(time.perf_counter() - t0, 1)
     stored = run.tables / "T3_assessment_main.csv"
+    same = None
     if stored.exists():
         old = pd.read_csv(stored, dtype={"unique_id": str}).set_index(["unique_id", "year"])
         new = main_t3.set_index(["unique_id", "year"])
-        same = old.p_on_track.reindex(new.index).equals(new.p_on_track)
+        same = bool(old.p_on_track.reindex(new.index).equals(new.p_on_track))
         print(f"  [longchain] main refit identical to {stored.name}: {same}")
+    else:
+        print(f"  warning: {stored} not found; the main refit cannot be checked against the "
+              "main assessment (main_refit_identical: null in the manifest)")
     per, counts = longchain_comparison(main_t3, long_t3)
     _write(per, run.tables / "T3_bayes_longchain.csv")
     _write(counts, run.tables / "T3_bayes_longchain_counts.csv")
@@ -745,7 +865,8 @@ def stage_longchain(run: Run) -> dict:
               f"{bad.unique_id.nunique()} countries with any R-hat > {long_kw['rhat_max']}, "
               f"min ESS {g.ess.min():.0f}")
     print(f"  [longchain] wall time: {wall}")
-    return {"bayes_freeze": freeze, "settings": long_kw, "wall_time": wall}
+    return {"bayes_freeze": freeze, "settings": long_kw, "wall_time": wall,
+            "main_refit_identical": same}
 
 
 STAGE_FUNCS = {"data": stage_data, "backtest": stage_backtest, "evaluate": stage_evaluate,
@@ -755,10 +876,12 @@ STAGE_FUNCS = {"data": stage_data, "backtest": stage_backtest, "evaluate": stage
 # ---------------------------------------------------------------- crossdataset
 
 def stage_crossdataset(out: Path) -> dict | None:
-    """Returns the manifest record (``bayes_freeze``) when T7b fits bayes, else None."""
-    import json
-
-    from gbci.crossval import assessment_agreement, rank_agreement, rank_table
+    """T6/T6b (rank agreement), the pre-registered T7/F7 and the post hoc T7b, under
+    ``<out>/cross``. T7 and T7b have separate inputs, so either can run without the other.
+    When T7b fits bayes, the freeze is checked before anything is written. Every earlier
+    cross file is deleted first. Returns the manifest record (``bayes_freeze``) when T7b fits
+    bayes, else None."""
+    from gbci.crossval import rank_agreement, rank_table
 
     scores, hs = {}, {}
     for ds in PROFILES:
@@ -769,14 +892,30 @@ def stage_crossdataset(out: Path) -> dict | None:
     if len(scores) < 2:
         raise PipelineError(f"crossdataset needs outputs for at least 2 datasets under {out}/ "
                             f"(found: {sorted(scores) or 'none'}); run `all` per dataset first")
+    t7b_models = _t7b_models(out)
+    freeze = None
+    if t7b_models is not None and "bayes" in t7b_models:  # refuse before writing anything
+        freeze = require_frozen("the bayes WHO-vs-GBD comparison (T7b)")
+    cross = out / "cross"
+    clear_stage_outputs(cross, "crossdataset")
     ranks = rank_table(scores, CANDIDATES, hs)
     agree = rank_agreement(ranks)
-    cross = out / "cross"
     _write(ranks, cross / "T6_ranks.csv")
     _write(agree, cross / "T6b_rank_agreement.csv")
     print(f"[crossdataset] datasets: {', '.join(scores)} -> {cross}")
     for r in agree.itertuples():
         print(f"  Spearman {r.ds_a} vs {r.ds_b}: rho={r.spearman_rho:.3f} (n_models={r.n_models})")
+    _preregistered_t7(out, cross)
+    if t7b_models is None:
+        print("  T7b skipped: who and gbd clean_long.csv and selection.json are needed")
+    else:
+        _same_model_t7b(out, cross, t7b_models)
+    return {"bayes_freeze": freeze} if freeze is not None else None
+
+
+def _preregistered_t7(out: Path, cross: Path) -> None:
+    """T7/F7: WHO vs GBD with each dataset's pre-registered best model (spec 5.6)."""
+    from gbci.crossval import assessment_agreement
 
     t3 = {ds: out / ds / "tables" / "T3_assessment_main.csv" for ds in ("who", "gbd")}
     if not all(p.exists() for p in t3.values()):
@@ -797,7 +936,6 @@ def stage_crossdataset(out: Path) -> dict | None:
 
     plot_who_vs_gbd(a, b, END_YEAR, cross / "F7_who_vs_gbd_p.png")
     print(f"  WHO ({ma}, pre-registered) vs GBD ({mb}) p_on_track {END_YEAR}: {res}")
-    return _same_model_t7b(out, cross)
 
 
 def _preregistered_assessment(d: Path) -> tuple[pd.DataFrame, str] | None:
@@ -822,24 +960,29 @@ def _preregistered_assessment(d: Path) -> tuple[pd.DataFrame, str] | None:
     return None
 
 
-def _same_model_t7b(out: Path, cross: Path) -> dict | None:
-    """Post-hoc T7b: WHO vs GBD with each dataset's main model (and bayes, when both
-    backtests include it) applied to both."""
-    from gbci.crossval import same_model_comparison
-
-    longs = {ds: out / ds / "clean_long.csv" for ds in ("who", "gbd")}
-    if not all(p.exists() for p in longs.values()):
-        print("  T7b skipped: who and gbd clean_long.csv are needed")
-        return None
+def _t7b_models(out: Path) -> list[str] | None:
+    """The models T7b applies to both datasets: the pre-registered choices always, then any
+    main model a takeover added, then bayes when both backtests include it. None when the
+    inputs (who and gbd clean_long.csv and selection.json) are missing."""
     dss = ("who", "gbd")
+    if not all((out / ds / f).exists() for ds in dss for f in ("clean_long.csv",
+                                                               "selection.json")):
+        return None
     bests = [read_selection(out / ds / "selection.json")[0] for ds in dss]
     mains = [read_main_model(out / ds / "selection.json") for ds in dss]
     with_bayes = all(_has_bayes_rows(out / ds, PROFILES[ds].horizon) for ds in dss)
-    # the pre-registered choices always, then any main model a takeover added, then bayes
-    models = list(dict.fromkeys(bests + mains + (["bayes"] if with_bayes else [])))
-    groups_by_ds = missing_by_ds = freeze = None
+    return list(dict.fromkeys(bests + mains + (["bayes"] if with_bayes else [])))
+
+
+def _same_model_t7b(out: Path, cross: Path, models: list[str]) -> None:
+    """Post-hoc T7b: WHO vs GBD with each of ``models`` (``_t7b_models``) applied to both.
+    The caller has checked the freeze when bayes is among them."""
+    from gbci.crossval import same_model_comparison
+
+    dss = ("who", "gbd")
+    longs = {ds: out / ds / "clean_long.csv" for ds in dss}
+    groups_by_ds = missing_by_ds = None
     if "bayes" in models:
-        freeze = require_frozen("the bayes WHO-vs-GBD comparison (T7b)")
         groups_by_ds = {ds: _groups_series(out / ds / "groups.csv") for ds in dss}
         imps = {ds: out / ds / "imputations.csv" for ds in dss}
         missing_by_ds = {ds: pd.read_csv(p, dtype={"unique_id": str}) if p.exists() else None
@@ -850,8 +993,6 @@ def _same_model_t7b(out: Path, cross: Path) -> dict | None:
         models, year=END_YEAR, groups_by_ds=groups_by_ds, missing_by_ds=missing_by_ds,
         diagnostics=diags)
     _write(table, cross / "T7b_same_model.csv")
-    for stale in [*cross.glob("T7b_assess_*.csv"), cross / "bayes_diagnostics_cross.csv"]:
-        stale.unlink(missing_ok=True)  # leftovers of earlier runs with other models
     if diags:
         _write(pd.concat(diags, ignore_index=True), cross / "bayes_diagnostics_cross.csv")
     for (m, ds), df in assessed.items():
@@ -859,7 +1000,6 @@ def _same_model_t7b(out: Path, cross: Path) -> dict | None:
     for r in table.itertuples():
         print(f"  T7b (post hoc) {r.model} on both: n={r.n_countries}, r={r.pearson_r:.3f}, "
               f"kappa={r.kappa:.2f}, on track who/gbd {r.on_track_who}/{r.on_track_gbd}")
-    return {"bayes_freeze": freeze} if freeze is not None else None
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -875,6 +1015,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
+def _with_wall(extra: dict | None, seconds: float) -> dict:
+    """The stage's manifest record plus its wall time in seconds (``wall_s``)."""
+    return {**(extra or {}), "wall_s": round(float(seconds), 1)}
+
+
 def main(argv=None) -> None:
     args = parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
@@ -884,8 +1029,10 @@ def main(argv=None) -> None:
             raise PipelineError("--bayes-origins dev applies only to the backtest stage")
         if args.stage == "crossdataset":
             out = Path(args.out or OUTPUTS)
+            t0 = time.perf_counter()
             extra = stage_crossdataset(out)
-            update_manifest(out / "cross", "crossdataset", None, extra=extra)
+            update_manifest(out / "cross", "crossdataset", None,
+                            extra=_with_wall(extra, time.perf_counter() - t0))
             return
         requested = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
         profile = PROFILES[args.dataset]
@@ -898,8 +1045,9 @@ def main(argv=None) -> None:
         for stage in stages:
             t0 = time.perf_counter()
             extra = STAGE_FUNCS[stage](run)  # the bayes_freeze record, when bayes was fitted
-            update_manifest(run.out, stage, run.dataset, extra=extra)
-            print(f"  ({stage}: {time.perf_counter() - t0:.1f}s)")
+            wall = time.perf_counter() - t0
+            update_manifest(run.out, stage, run.dataset, extra=_with_wall(extra, wall))
+            print(f"  ({stage}: {wall:.1f}s)")
     except (PipelineError, FileNotFoundError, FileExistsError) as e:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(1)

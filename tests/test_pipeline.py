@@ -374,6 +374,7 @@ def test_project_with_bayes_as_main_model(bayes_runs):
 def test_unfrozen_guard(tmp_path, synthetic_long, monkeypatch, capsys):
     import gbci.pipeline as P
     monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)
     d = _seed_dir(tmp_path, "who", synthetic_long)
     with pytest.raises(SystemExit) as e:
@@ -429,6 +430,7 @@ def test_frozen_files_clean_in_temp_repo(tmp_path, monkeypatch):
 def test_guard_requires_frozen_files(tmp_path, synthetic_long, monkeypatch, capsys):
     import gbci.pipeline as P
     monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.setattr(P, "_frozen_files_clean", lambda tag=P.FREEZE_TAG: False)
     d = _seed_dir(tmp_path, "who", synthetic_long)
@@ -442,18 +444,23 @@ def test_guard_requires_frozen_files(tmp_path, synthetic_long, monkeypatch, caps
 
 def test_require_frozen_returns_freeze_state(monkeypatch):
     import gbci.pipeline as P
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.setattr(P, "_frozen_files_clean", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
-    assert P.require_frozen("x") == {"tag_ancestor": True, "override": False,
-                                     "frozen_files_clean": True}
+    from gbci.config import BAYES
+    monkeypatch.delenv("GBCI_BAYES_FAST", raising=False)
+    assert P.require_frozen("x") == {"method": "git", "tag_ancestor": True, "override": False,
+                                     "frozen_files_clean": True, "fast": False,
+                                     "bayes_settings": BAYES}
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)
     monkeypatch.setattr(P, "_frozen_files_clean", lambda tag=P.FREEZE_TAG: False)
     with pytest.raises(P.PipelineError):
         P.require_frozen("x")
     monkeypatch.setenv("GBCI_ALLOW_UNFROZEN", "1")
-    assert P.require_frozen("x") == {"tag_ancestor": False, "override": True,
-                                     "frozen_files_clean": False}
+    st = P.require_frozen("x")
+    assert (st["tag_ancestor"], st["override"], st["frozen_files_clean"]) == (False, True, False)
 
 
 def test_manifest_records_bayes_freeze(bayes_runs):
@@ -461,8 +468,10 @@ def test_manifest_records_bayes_freeze(bayes_runs):
     man = json.loads((bayes_runs["a"] / "manifest.json").read_text())["stages"]
     for stage in ("backtest", "project"):
         fz = man[stage]["bayes_freeze"]
-        assert set(fz) == {"tag_ancestor", "override", "frozen_files_clean"}, stage
-        assert fz["override"] is True and all(isinstance(v, bool) for v in fz.values())
+        assert set(fz) == {"method", "tag_ancestor", "override", "frozen_files_clean", "fast",
+                           "bayes_settings"}, stage
+        assert fz["override"] is True and fz["fast"] is True  # the fixture's test settings
+        assert fz["bayes_settings"]["num_chains"] == 1
     for stage in ("evaluate", "report"):
         assert "bayes_freeze" not in man[stage], stage
     man_b = json.loads((bayes_runs["b"] / "manifest.json").read_text())["stages"]
@@ -482,6 +491,7 @@ def test_evaluate_and_project_without_bayes_in_models(bayes_runs, tmp_path, monk
     gives the no-bayes results (and keeps the stored bayes probabilities)."""
     import gbci.pipeline as P
     monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)  # must not be needed
     b = bayes_runs["b"]
     d = _copy_run(bayes_runs["a"], tmp_path / "who")
@@ -508,6 +518,7 @@ def test_project_without_bayes_ignores_bayes_main_model(bayes_runs, tmp_path, mo
                                                         capsys):
     import gbci.pipeline as P
     monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)  # must not be needed
     b = bayes_runs["b"]
     d = _copy_run(bayes_runs["c"], tmp_path / "who")
@@ -527,6 +538,7 @@ def test_bayes_dev_origins(tmp_path, synthetic_long, monkeypatch):
     import gbci.pipeline as P
     monkeypatch.setenv("GBCI_BAYES_FAST", "1")
     monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
     monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)  # dev needs no tag
     d = _seed_dir(tmp_path, "who", synthetic_long)
     main(["backtest", "--out", str(tmp_path), "--bayes-origins", "dev"])  # all models requested
@@ -729,9 +741,9 @@ def test_project_diagnostics_keep_longchain_rows(tmp_path):
     path2 = tmp_path / "fresh.csv"
     write_project_diagnostics(path2, new)
     assert pd.read_csv(path2).analysis.tolist() == ["main", "pre2020"]
-    # nothing new: an existing file with longchain rows is left as it was
+    # nothing new: only the long-chain rows are carried over (stale project rows dropped)
     write_project_diagnostics(path, [])
-    assert pd.read_csv(path).analysis.tolist() == ["main", "pre2020", "longchain", "longchain"]
+    assert pd.read_csv(path).analysis.tolist() == ["longchain", "longchain"]
 
 
 def test_takeover_keeps_preregistered_sensitivity(bayes_runs):
@@ -821,6 +833,19 @@ def test_longchain_stage(bayes_runs, tmp_path, monkeypatch):
     man = json.loads((d / "manifest.json").read_text())
     lc = man["stages"]["longchain"]
     assert "bayes_freeze" in lc and lc["settings"]["num_samples"] > 0
+    assert lc["main_refit_identical"] is True and lc["bayes_freeze"]["fast"] is True
+
+
+def test_longchain_records_missing_main_table(bayes_runs, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GBCI_BAYES_FAST", "1")
+    monkeypatch.setenv("GBCI_ALLOW_UNFROZEN", "1")
+    root = tmp_path / "c"
+    shutil.copytree(bayes_runs["c"].parent, root)
+    (root / "who" / "tables" / "T3_assessment_main.csv").unlink()
+    main(["longchain", "--dataset", "who", "--out", str(root), "--models", "naive,drift,bayes"])
+    lc = json.loads((root / "who" / "manifest.json").read_text())["stages"]["longchain"]
+    assert lc["main_refit_identical"] is None
+    assert "T3_assessment_main.csv not found" in capsys.readouterr().out
 
 
 def test_longchain_needs_bayes_main_model(bayes_runs, tmp_path, monkeypatch, capsys):
@@ -831,3 +856,291 @@ def test_longchain_needs_bayes_main_model(bayes_runs, tmp_path, monkeypatch, cap
     with pytest.raises(SystemExit):
         main(["longchain", "--dataset", "who", "--out", str(root), "--models", "naive,drift,bayes"])
     assert "main model" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- freeze guard without git (fix wave)
+
+def test_frozen_hashes_file_matches_tag_and_tree():
+    """src/gbci/frozen_hashes.json holds the SHA-256 of the frozen files at the tag."""
+    import hashlib
+
+    import gbci.pipeline as P
+    rec = json.loads((REPO / P.FROZEN_HASHES).read_text())
+    assert rec["tag"] == P.FREEZE_TAG and set(rec["sha256"]) == set(P.FROZEN_FILES)
+    for f in P.FROZEN_FILES:
+        assert hashlib.sha256((REPO / f).read_bytes()).hexdigest() == rec["sha256"][f], f
+        blob = subprocess.run(["git", "show", f"{P.FREEZE_TAG}:{f}"], cwd=REPO,
+                              capture_output=True)
+        if blob.returncode != 0:
+            pytest.skip(f"git tag {P.FREEZE_TAG} not available")
+        assert hashlib.sha256(blob.stdout).hexdigest() == rec["sha256"][f], f
+
+
+def _archive_copy(dst):
+    """The frozen files and their hashes, as in a release archive (no .git)."""
+    import gbci.pipeline as P
+    for f in (*P.FROZEN_FILES, P.FROZEN_HASHES):
+        (dst / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / f, dst / f)
+
+
+def test_freeze_guard_falls_back_to_hashes_without_git(tmp_path, monkeypatch, capsys):
+    import gbci.pipeline as P
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.delenv("GBCI_BAYES_FAST", raising=False)
+    _archive_copy(tmp_path)
+    monkeypatch.setattr(P, "REPO", tmp_path)  # not a git repository
+    st = P.require_frozen("x")
+    assert st["method"] == "sha256" and st["frozen_files_clean"] is True
+    assert st["tag_ancestor"] is None and st["override"] is False
+    cfg = tmp_path / "src" / "gbci" / "config.py"
+    cfg.write_text(cfg.read_text() + "\n# edited\n")
+    assert P.freeze_state()["frozen_files_clean"] is False
+    with pytest.raises(P.PipelineError) as e:
+        P.require_frozen("x")
+    msg = str(e.value)
+    assert "frozen_hashes.json" in msg and "git fetch --tags" in msg
+    (tmp_path / P.FROZEN_HASHES).unlink()  # no hashes either: refuse
+    cfg.write_bytes((REPO / "src" / "gbci" / "config.py").read_bytes())
+    assert P.freeze_state()["frozen_files_clean"] is False
+
+
+def test_freeze_guard_uses_hashes_when_tag_missing(tmp_path, monkeypatch):
+    """A git clone without the tag (e.g. shallow, or tags not fetched) uses the hashes."""
+    import gbci.pipeline as P
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    _archive_copy(tmp_path)
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "v1")
+    monkeypatch.setattr(P, "REPO", tmp_path)
+    st = P.require_frozen("x")
+    assert st["method"] == "sha256" and st["frozen_files_clean"] is True
+    _git(tmp_path, "tag", P.FREEZE_TAG)  # with the tag: the git checks
+    st = P.require_frozen("x")
+    assert st["method"] == "git" and st["tag_ancestor"] is True
+
+
+def test_freeze_state_records_fast_settings(monkeypatch, capsys):
+    import gbci.pipeline as P
+    from gbci.config import BAYES
+    monkeypatch.delenv("GBCI_BAYES_FAST", raising=False)
+    st = P.freeze_state()
+    assert st["fast"] is False and st["bayes_settings"] == BAYES
+    assert "GBCI_BAYES_FAST" not in capsys.readouterr().err
+    monkeypatch.setenv("GBCI_BAYES_FAST", "1")
+    st = P.freeze_state()
+    assert st["fast"] is True and st["bayes_settings"]["num_chains"] == 1
+    assert "GBCI_BAYES_FAST=1" in capsys.readouterr().err  # loud warning
+
+
+# ---------------------------------------------------------------- stage-owned files (fix wave)
+
+def _files(d):
+    return {str(p.relative_to(d)) for p in d.rglob("*") if p.is_file() and p.name != "manifest.json"}
+
+
+def _fake_longchain(d):
+    """Long-chain outputs and diagnostics rows, as ``make longchain`` leaves them."""
+    t = d / "tables"
+    for f in ("T3_bayes_longchain.csv", "T3_bayes_longchain_counts.csv",
+              "T3_bayes_derived_rhat.csv"):
+        pd.DataFrame({"x": [1]}).to_csv(t / f, index=False)
+    p = d / "bayes_diagnostics_project.csv"
+    diag = pd.read_csv(p)
+    pd.concat([diag, diag.head(2).assign(analysis="longchain")]).to_csv(p, index=False)
+
+
+def test_rerun_without_bayes_leaves_no_bayes_artefacts(bayes_runs, tmp_path, monkeypatch):
+    """A directory produced with bayes (takeover, long chains), re-run without bayes, holds
+    exactly the files of a run that never had bayes: every stage deletes the files it owns."""
+    import gbci.pipeline as P
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)  # must not be needed
+    root = tmp_path / "c"
+    shutil.copytree(bayes_runs["c"].parent, root)
+    d = root / "who"
+    _fake_longchain(d)
+    before = _files(d)
+    assert {"bayes_diagnostics.csv", "tables/T1b_scores_test.csv", "tables/T2b_dm_bayes.csv",
+            "tables/T3_assessment_preregistered.csv", "tables/T3_bayes_seed_sensitivity.csv",
+            "tables/T3_bayes_longchain.csv"} <= before
+    _stages(root, "who", "naive,drift")
+    b = bayes_runs["b"]
+    assert _files(d) == _files(b)
+    assert not any("bayes" in f or "preregistered" in f or "T1b" in f or "T2b" in f
+                   for f in _files(d))
+    assert "bayes" not in set(pd.read_csv(d / "retro_probs.csv").model)
+    for f in ("tables/T1_scores.csv", "tables/T3_assessment_main.csv", "projection_main.csv"):
+        pd.testing.assert_frame_equal(pd.read_csv(d / f), pd.read_csv(b / f), check_exact=True)
+
+
+def test_clear_stage_outputs_keeps_longchain_only_when_asked(tmp_path):
+    import gbci.pipeline as P
+    t = tmp_path / "tables"
+    t.mkdir()
+    names = ["T3_assessment_main.csv", "T3_assessment_preregistered.csv",
+             "T3_preregistered_nofill.csv", "T3b_sensitivity_agreement.csv",
+             "T3_bayes_seed_sensitivity.csv", "T3_bayes_longchain.csv",
+             "T3_bayes_longchain_counts.csv", "T3_bayes_derived_rhat.csv", "T1_scores.csv"]
+    for n in names:
+        (t / n).write_text("x\n")
+    (tmp_path / "projection_main.csv").write_text("x\n")
+    (tmp_path / "bayes_diagnostics_project.csv").write_text("x\n")
+    P.clear_stage_outputs(tmp_path, "project", keep=P.LONGCHAIN_OUTPUTS)
+    assert sorted(p.name for p in t.iterdir()) == [
+        "T1_scores.csv", "T3_bayes_derived_rhat.csv", "T3_bayes_longchain.csv",
+        "T3_bayes_longchain_counts.csv"]
+    assert not (tmp_path / "projection_main.csv").exists()
+    P.clear_stage_outputs(tmp_path, "project")
+    assert sorted(p.name for p in t.iterdir()) == ["T1_scores.csv"]
+    assert set(P.STAGE_OUTPUTS) >= {"backtest", "evaluate", "project", "report", "longchain",
+                                    "crossdataset"}
+
+
+def test_project_diagnostics_dropped_without_bayes_fit(tmp_path):
+    """No bayes fit and no long-chain carry-over: the old diagnostics file is removed."""
+    from gbci.pipeline import write_project_diagnostics
+    path = tmp_path / "bayes_diagnostics_project.csv"
+    cols = ["param", "rhat", "ess", "n_divergent", "analysis"]
+    old = pd.DataFrame([["phi", 1.02, 100.0, 0, "main"], ["phi", 1.03, 90.0, 2, "longchain"]],
+                       columns=cols)
+    old.to_csv(path, index=False)
+    write_project_diagnostics(path, [], keep_longchain=True)  # main still bayes: carry over
+    assert pd.read_csv(path).analysis.tolist() == ["longchain"]
+    write_project_diagnostics(path, [], keep_longchain=False)
+    assert not path.exists()
+
+
+def _cross_root(bayes_runs, tmp_path, src="b"):
+    """who and a fake gbd (a copy of who) with outputs, under tmp_path."""
+    root = tmp_path / "out"
+    shutil.copytree(bayes_runs[src], root / "who")
+    shutil.copytree(bayes_runs[src], root / "gbd")
+    return root
+
+
+def test_crossdataset_clears_stale_t7_and_runs_t7b_without_t7_inputs(bayes_runs, tmp_path):
+    root = _cross_root(bayes_runs, tmp_path)
+    cross = root / "cross"
+    cross.mkdir()
+    for f in ("T7_who_vs_gbd.json", "F7_who_vs_gbd_p.png", "T7b_same_model.csv",
+              "T7b_assess_bayes_who.csv", "bayes_diagnostics_cross.csv"):
+        (cross / f).write_text("stale\n")
+    (root / "gbd" / "tables" / "T3_assessment_main.csv").unlink()  # T7 cannot run
+    main(["crossdataset", "--out", str(root)])
+    got = {p.name for p in cross.iterdir()}
+    assert not {"T7_who_vs_gbd.json", "F7_who_vs_gbd_p.png", "T7b_assess_bayes_who.csv",
+                "bayes_diagnostics_cross.csv"} & got
+    t7b = pd.read_csv(cross / "T7b_same_model.csv")  # T7b does not need T7's inputs
+    assert "bayes" not in set(t7b.model) and len(t7b)
+    man = json.loads((cross / "manifest.json").read_text())["stages"]["crossdataset"]
+    assert "bayes_freeze" not in man and man["wall_s"] >= 0
+
+
+def test_crossdataset_refuses_bayes_before_writing(bayes_runs, tmp_path, monkeypatch, capsys):
+    import gbci.pipeline as P
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)
+    root = _cross_root(bayes_runs, tmp_path, src="a")  # bayes rows in both backtests
+    (root / "cross").mkdir()
+    (root / "cross" / "T6_ranks.csv").write_text("old\n")
+    with pytest.raises(SystemExit):
+        main(["crossdataset", "--out", str(root)])
+    assert "bayes-frozen" in capsys.readouterr().err
+    assert {p.name for p in (root / "cross").iterdir()} == {"T6_ranks.csv"}
+    assert (root / "cross" / "T6_ranks.csv").read_text() == "old\n"  # nothing written
+
+
+def test_manifest_records_stage_wall_time(bayes_runs):
+    man = json.loads((bayes_runs["b"] / "manifest.json").read_text())["stages"]
+    for stage in STAGES:
+        assert isinstance(man[stage]["wall_s"], float) and man[stage]["wall_s"] >= 0, stage
+
+
+def test_f1_label_follows_projection_in_fallback(bayes_runs, tmp_path, monkeypatch):
+    """selection.json names bayes (takeover), but the project stage ran without bayes and fell
+    back to the pre-registered best: F1 must be labelled with the model in projection_main."""
+    import gbci.pipeline as P
+    import gbci.report as R
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_git_freeze_available", lambda tag=P.FREEZE_TAG: True)
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)  # must not be needed
+    d = _copy_run(bayes_runs["c"], tmp_path / "who")
+    sel = json.loads((d / "selection.json").read_text())
+    assert sel["main_model"] == "bayes"
+    _stages(tmp_path, "who", "naive,drift", ["project"])
+    seen = {}
+    real = R.fig_trajectories
+
+    def f1(out, long_df, proj, model):
+        seen["f1"], seen["proj"] = model, set(proj.model)
+        return real(out, long_df, proj, model)
+
+    monkeypatch.setattr(R, "fig_trajectories", f1)
+    R.make_report(d, PROFILES["who"])
+    assert seen["proj"] == {sel["best"]} and seen["f1"] == sel["best"]
+
+
+def _repro_cross(root, extra_t7b_bayes=False):
+    """cross/ files and the extra per-dataset tables, as the real runs write them."""
+    d = root / "who"
+    score = pd.read_csv(d / "tables" / "T1_scores.csv")
+    for f in ("scores_by_h.csv", "T4_hybrid.csv", "T5_long_h.csv"):
+        score.to_csv(d / "tables" / f, index=False)
+    c = root / "cross"
+    c.mkdir()
+    pd.DataFrame([dict(dataset="who", model="naive", h=10, mase=2.0, rank=1.0),
+                  dict(dataset="gbd", model="naive", h=10, mase=8.0, rank=2.0)]
+                 ).to_csv(c / "T6_ranks.csv", index=False)
+    pd.DataFrame([dict(ds_a="who", ds_b="gbd", spearman_rho=0.25, n_models=9)]
+                 ).to_csv(c / "T6b_rank_agreement.csv", index=False)
+    t7 = {"n_countries": 62, "pearson_r": 0.19, "kappa": 0.0, "frac_same_class": 0.97}
+    (c / "T7_who_vs_gbd.json").write_text(json.dumps(t7))
+    rows = [dict(model="ensemble", year=2040, n_countries=62, pearson_r=0.44, kappa=-0.02)]
+    if extra_t7b_bayes:
+        rows.append(dict(model="bayes", year=2040, n_countries=62, pearson_r=0.69, kappa=0.0))
+    pd.DataFrame(rows).to_csv(c / "T7b_same_model.csv", index=False)
+    return c
+
+
+def test_check_reproduction_covers_cross_and_extra_tables(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    _repro_dir(old)
+    _repro_dir(new)
+    _repro_cross(old)
+    c = _repro_cross(new, extra_t7b_bayes=True)  # a new bayes T7b row is not compared
+    t7 = json.loads((c / "T7_who_vs_gbd.json").read_text())
+    (c / "T7_who_vs_gbd.json").write_text(json.dumps(dict(t7, model_who="ensemble")))
+    code, out = _repro(old, new)
+    assert code == 0, out
+    assert "cross: OK" in out
+    for rel, col, label in (("cross/T6_ranks.csv", "mase", "T6_ranks"),
+                            ("cross/T6b_rank_agreement.csv", "spearman_rho", "T6b_rank"),
+                            ("cross/T7b_same_model.csv", "pearson_r", "T7b_same_model"),
+                            ("who/tables/scores_by_h.csv", "mase", "scores_by_h"),
+                            ("who/tables/T4_hybrid.csv", "mase", "T4_hybrid"),
+                            ("who/tables/T5_long_h.csv", "mase", "T5_long_h")):
+        p = new / rel
+        keep = p.read_bytes()
+        _edit_csv(p, lambda d: d.index == 0, col, 1e-6)
+        code, out = _repro(old, new)
+        assert code == 1 and label in out, (rel, out)
+        p.write_bytes(keep)
+    (c / "T7_who_vs_gbd.json").write_text(json.dumps(dict(t7, pearson_r=0.2)))
+    code, out = _repro(old, new)
+    assert code == 1 and "T7_who_vs_gbd" in out and "pearson_r" in out
+    (c / "T7_who_vs_gbd.json").unlink()
+    code, out = _repro(old, new)
+    assert code == 1 and "T7_who_vs_gbd.json: missing" in out
+
+
+def test_no_absolute_home_paths_in_tracked_files():
+    """The repository is public: no tracked file may name a local home directory."""
+    r = subprocess.run(["git", "grep", "-I", "-l", "-E", "/" + "Users/|/" + "home/[a-z]", "--",
+                        "."], cwd=REPO, capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        pytest.skip("not a git checkout")
+    assert r.stdout.strip() == "", r.stdout

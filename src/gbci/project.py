@@ -52,7 +52,10 @@ def country_convergence(diag: pd.DataFrame, ids, rhat_max: float, num_chains: in
     """Per country: ``max_rhat`` over its country-indexed parameters (``name[unique_id]``,
     e.g. ``beta``, ``sigma_slope``, ``mu_last``) and ``bayes_converged``: none of them has
     R-hat > ``rhat_max`` (or NaN, with more than one chain, as in
-    ``models.bayes.convergence_issues``). Global and region parameters are not counted."""
+    ``models.bayes.convergence_issues``). Global and region parameters are not counted.
+
+    With fewer than two chains (``GBCI_BAYES_FAST=1``) R-hat is undefined, so
+    ``bayes_converged`` is NaN (unknown), never True."""
     from gbci.models.bayes import _COUNTRY_PARAMS  # the country-indexed sites (read only)
 
     ids = list(ids)
@@ -63,7 +66,13 @@ def country_convergence(diag: pd.DataFrame, ids, rhat_max: float, num_chains: in
     if num_chains > 1:
         bad |= d.rhat.isna()
     g = d.assign(bad=bad).groupby("unique_id")
-    out = pd.DataFrame({"max_rhat": g.rhat.max(), "bayes_converged": ~g.bad.any()}).reindex(ids)
+    flag = ~g.bad.any()
+    if num_chains < 2:
+        flag = pd.Series(np.nan, index=flag.index, dtype=object)
+        warnings.warn(f"bayes fit with {num_chains} chain(s): R-hat is undefined, the "
+                      "per-country convergence flag is set to NaN (GBCI_BAYES_FAST=1 is for "
+                      "tests only)")
+    out = pd.DataFrame({"max_rhat": g.rhat.max(), "bayes_converged": flag}).reindex(ids)
     out.index.name = "unique_id"
     return out.reset_index()
 

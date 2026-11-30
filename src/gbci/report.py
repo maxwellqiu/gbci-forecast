@@ -276,9 +276,12 @@ def make_report(out: Path, profile: DatasetProfile) -> tuple[list[Path], list[st
         else:
             written.append(fn())
 
-    # F1 plots projection_main.csv, i.e. the main model (the takeover winner, if any);
-    # F2/F3 highlight the pre-registered selection (best).
-    main_model = sel.get("main_model", best)
+    # F1 plots projection_main.csv and is labelled with the model in it: the main model (the
+    # takeover winner, if any), or the pre-registered best when the project stage fell back to
+    # it (bayes not in the model set). F2/F3 highlight the pre-registered selection (best).
+    proj_models = set(proj.model.dropna()) if proj is not None and "model" in proj else set()
+    main_model = (proj_models.pop() if len(proj_models) == 1
+                  else sel.get("main_model", best))
     attempt("F1", [long_df], lambda: fig_trajectories(out, long_df, proj, main_model))
     attempt("F2", [scores], lambda: fig_mase_by_h(out, scores, best))
     attempt("F3", [scores], lambda: fig_coverage(out, scores, best))

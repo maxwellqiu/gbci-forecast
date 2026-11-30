@@ -253,8 +253,10 @@ def test_country_convergence_uses_country_indexed_params_only():
     assert c.loc["AAA", "max_rhat"] == pytest.approx(1.009) and bool(c.loc["AAA", "bayes_converged"])
     assert c.loc["BBB", "max_rhat"] == pytest.approx(1.02) and not c.loc["BBB", "bayes_converged"]
     assert not c.loc["CCC", "bayes_converged"]  # NaN R-hat with several chains: not converged
-    one = P.country_convergence(d, ["CCC"], rhat_max=1.01, num_chains=1).set_index("unique_id")
-    assert bool(one.loc["CCC", "bayes_converged"])  # R-hat undefined with one chain
+    # with one chain (GBCI_BAYES_FAST=1) R-hat is undefined: the flag is unknown (NaN), never
+    # True, whatever the stored R-hat values
+    one = P.country_convergence(d, ["AAA", "CCC"], rhat_max=1.01, num_chains=1)
+    assert one.bayes_converged.isna().all() and len(one) == 2
 
 
 def test_assess_bayes_adds_convergence_columns(synthetic_long, groups4, bayes_kwargs):
@@ -263,7 +265,9 @@ def test_assess_bayes_adds_convergence_columns(synthetic_long, groups4, bayes_kw
     assert {"max_rhat", "bayes_converged"} <= set(out.columns)
     expect = P.country_convergence(diags[0], sorted(groups4.index), 1.01, 1).set_index("unique_id")
     got = out.drop_duplicates("unique_id").set_index("unique_id")
-    assert (got.bayes_converged == expect.bayes_converged.reindex(got.index)).all()
+    pd.testing.assert_series_equal(got.bayes_converged,
+                                   expect.bayes_converged.reindex(got.index))
+    assert got.bayes_converged.isna().all()  # one chain (the test fixture): flag unknown
 
 
 def test_bayes_seed_sensitivity(synthetic_long, groups4, bayes_kwargs):

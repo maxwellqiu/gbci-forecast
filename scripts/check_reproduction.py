@@ -7,7 +7,8 @@ outputs/). For every dataset directory in OLD_DIR (one holding backtest_h*.csv o
 selection.json), compares with NEW_DIR/<dataset>/:
 
   * every backtest_h*.csv: the non-bayes rows, matched on (unique_id, origin, ds, h, model);
-  * tables/T1_scores.csv, matched on (model, h);
+  * tables/T1_scores.csv, and when OLD_DIR has them tables/scores_by_h.csv,
+    tables/T4_hybrid.csv and tables/T5_long_h.csv, matched on (model, h);
   * tables/T2_dm.csv: rows where neither model nor reference is bayes, matched on
     (h, model, reference, loss);
   * selection.json: best and second;
@@ -19,6 +20,11 @@ selection.json), compares with NEW_DIR/<dataset>/:
     model's tables instead: main with T3_assessment_preregistered.csv, pre2020/covid_interp/
     nofill with T3_preregistered_<name>.csv and the agreement table with
     T3b_preregistered_agreement.csv. second_best keeps its name.
+
+If OLD_DIR has a cross/ directory, it is compared with NEW_DIR/cross/: T6_ranks.csv matched
+on (dataset, model, h), T6b_rank_agreement.csv on (ds_a, ds_b), the keys of the
+pre-registered T7_who_vs_gbd.json that OLD_DIR has (keys only in NEW_DIR, such as the model
+names, are not compared) and T7b_same_model.csv on (model, year), its bayes rows dropped.
 
 Numbers must agree within an absolute tolerance of 1e-9, or 1e-6 for rows involving hybrid
 or mlp (possible last-digit differences across platforms). In T2, p_t_holm also gets 1e-6
@@ -38,6 +44,10 @@ LOOSE_TOL = 1e-6
 LOOSE_MODELS = {"hybrid", "mlp"}
 EXCLUDED = "bayes"
 MAX_SHOWN = 20  # differences printed per file and column
+SCORE_TABLES = ("T1_scores.csv", "scores_by_h.csv", "T4_hybrid.csv", "T5_long_h.csv")
+CROSS_TABLES = (("T6_ranks.csv", ["dataset", "model", "h"], ["model"]),
+                ("T6b_rank_agreement.csv", ["ds_a", "ds_b"], []),
+                ("T7b_same_model.csv", ["model", "year"], ["model"]))
 
 
 def _tolerance(df: pd.DataFrame, model_cols) -> np.ndarray:
@@ -119,10 +129,11 @@ def compare_dataset(old: Path, new: Path) -> list[str]:
         if p:
             out += compare_frames(*p, ["unique_id", "origin", "ds", "h", "model"], ["model"],
                                   f"{ds}/{o.name}")
-    if (old / "tables" / "T1_scores.csv").exists():
-        p = pair("tables/T1_scores.csv")
-        if p:
-            out += compare_frames(*p, ["model", "h"], ["model"], f"{ds}/tables/T1_scores.csv")
+    for name in SCORE_TABLES:
+        if (old / "tables" / name).exists():
+            p = pair(f"tables/{name}")
+            if p:
+                out += compare_frames(*p, ["model", "h"], ["model"], f"{ds}/tables/{name}")
     if (old / "tables" / "T2_dm.csv").exists():
         p = pair("tables/T2_dm.csv")
         if p:
@@ -144,6 +155,32 @@ def compare_dataset(old: Path, new: Path) -> list[str]:
             continue
         out += compare_frames(_read(old / rel_old), _read(new / rel_new), keys, model_cols,
                               f"{ds}/{rel_old} vs {rel_new}")
+    return out
+
+
+def compare_cross(old: Path, new: Path) -> list[str]:
+    """Differences between two cross/ directories (T6, T6b, pre-registered T7 and T7b)."""
+    out = []
+    for rel, keys, model_cols in CROSS_TABLES:
+        if not (old / rel).exists():
+            continue
+        if not (new / rel).exists():
+            out.append(f"cross/{rel}: missing in {new}")
+            continue
+        out += compare_frames(_read(old / rel), _read(new / rel), keys, model_cols,
+                              f"cross/{rel}")
+    rel = "T7_who_vs_gbd.json"
+    if (old / rel).exists():
+        if not (new / rel).exists():
+            out.append(f"cross/{rel}: missing in {new}")
+        else:
+            so, sn = (json.loads((d / rel).read_text()) for d in (old, new))
+            for k, a in so.items():
+                b = sn.get(k)
+                same = (a == b if not all(isinstance(x, (int, float)) for x in (a, b)) else
+                        (np.isnan(a) and np.isnan(b)) or abs(a - b) <= TOL)
+                if not same:
+                    out.append(f"cross/{rel}: {k} old={a!r} new={b!r}")
     return out
 
 
@@ -203,10 +240,16 @@ def main(argv=None) -> int:
         if t3:
             print(f"  GBCI assessments compared: {'; '.join(t3)}")
         diffs += found
+    names = [d.name for d in dirs]
+    if (old_root / "cross").is_dir():
+        found = compare_cross(old_root / "cross", new_root / "cross")
+        print(f"cross: {'OK' if not found else f'{len(found)} difference line(s)'}")
+        diffs += found
+        names.append("cross")
     for line in diffs:
         print(line)
     print("reproduction check: " + ("FAILED" if diffs else "passed")
-          + f" ({', '.join(d.name for d in dirs)}; tolerance {TOL:g}, {LOOSE_TOL:g} for "
+          + f" ({', '.join(names)}; tolerance {TOL:g}, {LOOSE_TOL:g} for "
           + f"{', '.join(sorted(LOOSE_MODELS))})")
     return 1 if diffs else 0
 
