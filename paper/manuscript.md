@@ -66,10 +66,10 @@ fixed annual rate gives each country a concrete path: from a 2020 baseline, the 
 should fall to 77.6% of baseline by 2030 and to 60.3% by 2040.
 
 Whether countries are on that path has so far been judged mostly from past trends.
-Kim and colleagues used WHO Mortality Database series to show that breast-cancer
-mortality fell in most of 46 very-high-HDI countries in the past decade, but that only a
-few achieved reductions of 2.5% per year or more [@kim2025] [CHECK the counts against
-the full text]. Girardi and colleagues estimated breast-cancer survival for 2017–21 in
+Kim and colleagues analysed 10-year breast-cancer mortality trends in 46 countries from
+the WHO mortality database: mortality fell in 29 countries with a very high Human
+Development Index, and seven (for example, Belgium and Denmark) were meeting the GBCI
+goal of a decrease of at least 2.5% per year [@kim2025]. Girardi and colleagues estimated breast-cancer survival for 2017–21 in
 194 countries as a GBCI baseline, with forward hold-out validation of the survival model
 [@girardi2026]. Past trends describe where countries have been, not where they will be.
 Judging a 2030 or 2040 target requires a forecast, and a forecast is only as useful as its
