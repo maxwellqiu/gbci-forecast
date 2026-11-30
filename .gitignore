@@ -7,3 +7,4 @@ __pycache__/
 .pytest_cache/
 data/raw/gbd2023_*
 outputs_pre_bayes/
+outputs_pre_fixwave/
