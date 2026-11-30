@@ -1,5 +1,6 @@
 ---
-title: "Which countries are on track for the Global Breast Cancer Initiative target? A backtested comparison of forecasting models for national breast-cancer mortality"
+title: "Probabilistic forecasts of national progress towards the WHO Global Breast Cancer Initiative mortality target: a hierarchical Bayesian model with backtested validation"
+short-title: "Forecasting progress towards the GBCI mortality target"
 author: "Wenyang Qiu"
 status: "DRAFT for PLOS ONE. Pre-registered analysis plus the proposed Bayesian model (takeover passed on WHO)."
 bibliography: references.bib
@@ -17,18 +18,18 @@ Drafting rules:
 - Do not reuse text or figures from Qiu 2024; it is cited once, in the Introduction.
 - Citations use pandoc keys ([@key]) from references.bib, rendered in PLOS (Vancouver) style
   by plos.csl; every DOI there was checked against Crossref (arXiv: DataCite).
-- Title: the design spec (section 5.7) leaves a title change to the author. [CHECK: title]
+- Title chosen by the author on 2026-11-30; the short title (PLOS running head) is under 70 characters.
 - Figure numbers follow the order of first citation (PLOS rule), not the pipeline file names;
   each caption has the source file in a comment.
 -->
 
 Wenyang Qiu^1^\*
 
-^1^ [CHECK: affiliation]
+^1^ Queen's University, Kingston, Ontario, Canada
 
-\* Corresponding author: [CHECK: e-mail]
+\* Corresponding author: maxwell.qiu@queensu.ca
 
-ORCID: [CHECK: ORCID iD]
+ORCID: https://orcid.org/0009-0002-5654-5862
 
 # Abstract
 
@@ -1002,15 +1003,15 @@ researchers can obtain the data in the same way as the author.
 
 # Funding
 
-[CHECK: proposed text] The author received no specific funding for this work.
+The author received no specific funding for this work.
 
 # Competing interests
 
-[CHECK: proposed text] The author has declared that no competing interests exist.
+The author has declared that no competing interests exist.
 
 # Author contributions
 
-[CHECK] **Wenyang Qiu:** Conceptualization, Data curation, Formal analysis, Investigation,
+**Wenyang Qiu:** Conceptualization, Data curation, Formal analysis, Investigation,
 Methodology, Software, Validation, Visualization, Writing – original draft, Writing – review
 & editing.
 
