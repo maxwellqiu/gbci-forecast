@@ -170,8 +170,8 @@ Georgia in 2040 (0.517; 0.4998 and 0.497).
 author decided on it after seeing the convergence results above, and it does not change the
 main result or the takeover. `make longchain DATASET=who` refits the main WHO projection
 with 4 chains x (4000 warmup + 8000 samples), seed 42, every other setting frozen. All
-32,000 draws are used, with no thinning; the long fit took 563 s in the latest run, and peak memory was
-6.2 GB. The same stage refits the main fit with the frozen settings, and that refit
+32,000 draws are used, with no thinning; the long fit took 570 s in the latest run, and peak memory was
+6.2 GB (measured in an earlier run). The same stage refits the main fit with the frozen settings, and that refit
 reproduces `T3_assessment_main.csv` exactly. Results are in `T3_bayes_longchain.csv`,
 `T3_bayes_longchain_counts.csv` and `T3_bayes_derived_rhat.csv`, and the diagnostics are in
 `bayes_diagnostics_project.csv` as `longchain`:
@@ -516,19 +516,20 @@ the proposed model is frozen against the git tag `bayes-frozen` (see below).
     make longchain DATASET=who        # post-freeze long-chain sensitivity (not part of `all`)
     make check-reproduction           # old models vs the pre-bayes archive (needs outputs_pre_bayes/)
 
-Run times of the official run on a laptop CPU (Apple M-series), from the `wall_s` of each
-stage in `outputs/<dataset>/manifest.json` and `outputs/cross/manifest.json`:
+Run times of the official run (commit b1476dc) on a laptop CPU (Apple M-series), from the
+`wall_s` of each stage in `outputs/<dataset>/manifest.json` and `outputs/cross/manifest.json`
+(fit times from the run log); `make all-datasets` plus `make longchain` took 1 h 53 min:
 
 | Run | Wall time | Mostly |
 |---|---|---|
-| `make all DATASET=who` | about 35 min | backtest (5 bayes fits, about 13 min), project (7 bayes fits of about 3 min: main, `pre2020`, `covid_interp`, `nofill`, the duplicate projection fit, seeds 1 and 2) |
-| `make all DATASET=eurostat` | about 3 min | 3 bayes fits |
-| `make all DATASET=gbd` | about 70 min | 5 bayes backtest fits on 201 countries (about 9 min each), project about 12 min |
-| `make crossdataset` | about 6 min | T7b bayes fits on WHO and GBD (62 countries each) |
-| `make longchain DATASET=who` | about 13 min | the frozen-settings refit (about 3 min) and the long fit (about 9 min); peak memory 6.2 GB |
+| `make all DATASET=who` | 36 min | backtest 13 min (5 bayes fits, 743 s), project 23 min (7 bayes fits of about 3 min: main, `pre2020`, `covid_interp`, `nofill`, the duplicate projection fit, seeds 1 and 2) |
+| `make all DATASET=eurostat` | 3 min | backtest with 3 bayes fits |
+| `make all DATASET=gbd` | 55 min | backtest 48 min (5 bayes fits on 201 countries, 2,750 s), project 7 min |
+| `make crossdataset` | 6 min | T7b bayes fits on WHO and GBD (62 countries each) |
+| `make longchain DATASET=who` | 13 min | the frozen-settings refit (191 s) and the long fit (570 s); peak memory 6.2 GB in an earlier run |
 
 The design target for the proposed model (spec section 6) was a WHO pipeline under 1 hour;
-the WHO run meets it. Without bayes (`--models` without it) the WHO pipeline takes about
+the WHO run meets it (36 min). Without bayes (`--models` without it) the WHO pipeline takes about
 70 seconds.
 
 `make all` runs the five stages in order; each can also be run on its own
