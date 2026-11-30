@@ -25,7 +25,7 @@ Drafting rules:
 
 Wenyang Qiu^1^\*
 
-^1^ Queen's University, Kingston, Ontario, Canada
+^1^ Smith School of Business, Queen's University, Kingston, ON, Canada
 
 \* Corresponding author: maxwell.qiu@queensu.ca
 
