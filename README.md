@@ -97,6 +97,25 @@ The ensemble remains the pre-registered selection and is reported as the `prereg
 sensitivity analysis. The MASE and coverage margins are large. The Brier margin is small
 (0.0018), and its bootstrap intervals overlap almost completely (below).
 
+The decision is not robust to the choice of test origins (post hoc, for information only;
+`tables/T1b_takeover_by_origin_subset.csv`). The rule was re-applied with each test origin
+left out and with each origin alone. Only the first row is the decision:
+
+| Origins | Cells | MASE bayes / ensemble | cov95 bayes / ensemble | Brier bayes / ensemble | All three pass |
+|---|---|---|---|---|---|
+| 2008, 2010, 2012 (decision) | 163 | 1.848 / 2.479 | 0.945 / 0.975 | 0.1122 / 0.1140 | yes |
+| 2010, 2012 | 106 | 1.698 / 2.277 | 0.934 / 0.962 | 0.1230 / 0.1249 | **no** (coverage) |
+| 2008, 2012 | 108 | 1.762 / 2.519 | 0.954 / 0.981 | 0.0984 / 0.1012 | yes |
+| 2008, 2010 | 112 | 2.072 / 2.633 | 0.946 / 0.982 | 0.1151 / 0.1160 | yes |
+| 2008 only | 57 | 2.126 / 2.855 | 0.965 / 1.000 | 0.0924 / 0.0941 | yes |
+| 2010 only | 55 | 2.016 / 2.403 | 0.927 / 0.964 | 0.1383 / 0.1383 | **no** (coverage) |
+| 2012 only | 51 | 1.355 / 2.142 | 0.941 / 0.961 | 0.1054 / 0.1094 | yes |
+
+bayes has the lower MASE and the lower (or equal) Brier score in every subset. Without
+origin 2008, bayes undercovers more (0.934) than the ensemble overcovers (0.962), so the
+coverage criterion fails. Dropping the non-converged 2012 fit (below) leaves the decision
+unchanged.
+
 **Convergence warnings.** Several fits miss the frozen convergence target (every R-hat
 <= 1.01, no divergent transitions). The worst is the WHO **test origin 2012**: max R-hat
 3.21 at `sigma_slope[THA]`, 116 parameters flagged, 1 divergence and a minimum ESS of 2.
@@ -112,17 +131,60 @@ R-hat 1.053. Full diagnostics are in `outputs/<dataset>/bayes_diagnostics.csv`,
 `bayes_diagnostics_project.csv` and `outputs/cross/bayes_diagnostics_cross.csv`. Results
 from these fits are reported as computed. The model was not re-tuned after the test run.
 
-**T1b: accuracy against the pre-registered models (WHO).** On the test origins only
-(h = 10, the 163 cells of the takeover comparison, scored as in the rule), MASE / 95%
-coverage are: bayes 1.85 / 0.945, ETS 2.36 / 0.877, ensemble 2.48 / 0.975, MLP 2.70 /
-0.994, ARIMA 2.77 / 0.865, LightGBM without ID 3.01 / 0.994, naive 3.04 / 0.865,
-LightGBM with ID 3.09 / 0.988, drift 3.79 / 0.933 and linear 7.63 / 0.356.
-`tables/T1b_scores_with_bayes.csv` covers all five origins, including the two dev
-origins (274 cells at h = 10). There bayes has MASE 1.86 and 95% coverage 0.964, against
-2.62 / 0.821 for ETS and 2.74 / 0.982 for the ensemble. On the country-level DM-type test
-over all five origins (`T2b_dm_bayes.csv`), bayes is more accurate than the ensemble at
-h = 10 (squared error p = 0.013, absolute error p = 0.0014; Wilcoxon p = 0.001 and
-0.003).
+**Per-country convergence flags.** Every bayes assessment table (`T3_assessment_main.csv`
+for WHO, `T3_assessment_bayes.csv` for GBD, the WHO sensitivity tables and the T7b
+tables) has two extra columns. `max_rhat` is the largest R-hat over the country's own
+parameters (`beta`, `sigma_obs`, `sigma_level`, `sigma_slope`, `mu_last`) in the fit that
+produced the row. `bayes_converged` means none of them exceeds 1.01. In the **main WHO fit
+only 2 of 62 countries pass (Brazil, United States)**. The median country max R-hat is
+1.034; 13 countries exceed 1.05 and 2 exceed 1.10. **None of the 6 (2030) or 4 (2040)
+on-track countries passes**: their max R-hat ranges from 1.037 (Denmark) to 1.137
+(Georgia), with Kazakhstan at 1.082. The WHO sensitivity fits do better: 58 of 62 countries
+pass in `pre2020`, 34 of 62 in `covid_interp` and 48 of 49 in `nofill`. On GBD, 191 of 201
+countries pass in the projection fit, including all three on-track countries (Armenia,
+Azerbaijan, Kazakhstan). In the T7b fit restricted to the 62 shared countries, all 62
+pass.
+
+**Seed sensitivity of the main WHO projection** (`T3_bayes_seed_sensitivity.csv`, per
+country; `T3_bayes_seed_sensitivity_counts.csv`). The main fit was refitted with seeds 1
+and 2, all other settings frozen. Both refits also miss the target: max R-hat 1.063 (seed
+1, 91 parameters flagged) and 1.207 (seed 2, 137 flagged), both at `sigma_slope[GEO]`.
+
+| Seed | On track 2030 | On track 2040 | Countries converged | On track among converged (2030 / 2040) |
+|---|---|---|---|---|
+| 42 (main) | 6 | 4 | 2 of 62 | 0 / 0 |
+| 1 | 5 | 3 | 5 of 62 | 0 / 0 |
+| 2 | 5 | 3 | 1 of 62 | 0 / 0 |
+
+One country (United States) converges under every seed, and it is off track. The on-track
+probabilities themselves vary little between seeds. Kazakhstan's 2030 probability ranges
+from 0.910 to 0.919, and no country that is on track under any seed varies by more than
+0.021 (Georgia 2030). The count changes only
+for countries at the threshold: Israel in 2030 (0.503 with seed 42; 0.490 and 0.488) and
+Georgia in 2040 (0.517; 0.500 and 0.497).
+
+**T1b: accuracy against the pre-registered models (WHO).** Test origins only
+(`tables/T1b_scores_test.csv`: h = 10, the 163 cells of the takeover comparison):
+
+| Model | MASE | 80% coverage | 95% coverage |
+|---|---|---|---|
+| bayes | 1.85 | 0.804 | 0.945 |
+| ETS | 2.36 | 0.718 | 0.877 |
+| ensemble | 2.48 | 0.883 | 0.975 |
+| MLP | 2.70 | 0.945 | 0.994 |
+| ARIMA | 2.77 | 0.761 | 0.865 |
+| LightGBM without ID | 3.01 | 0.914 | 0.994 |
+| naive | 3.04 | 0.761 | 0.865 |
+| LightGBM with ID | 3.09 | 0.926 | 0.988 |
+| drift | 3.79 | 0.748 | 0.933 |
+| linear | 7.63 | 0.264 | 0.356 |
+
+`tables/T1b_scores_with_bayes.csv` covers **all origins (dev + test)**, 2004–2012, so it
+includes the two dev origins bayes was tuned on (274 cells at h = 10). There bayes has
+MASE 1.86 and 95% coverage 0.964, against 2.62 / 0.821 for ETS and 2.74 / 0.982 for the
+ensemble. The country-level DM-type test (`T2b_dm_bayes.csv`) also pools all origins
+(dev + test). On it, bayes is more accurate than the ensemble at h = 10 (squared error
+p = 0.013, absolute error p = 0.0014; Wilcoxon p = 0.001 and 0.003).
 
 **T9: retrospective GBCI check (WHO).** Can each model's on-track probability, made at the
 origin, predict whether the 3-year mean rate 10 years later fell by at least 2.5%/yr? On
@@ -195,10 +257,13 @@ LightGBM.
 
 **bayes vs bayes, WHO against GBD (post hoc, `outputs/cross/T7b_same_model.csv`).** The
 same model is fitted on each source for the 62 shared countries. The 2040 on-track
-probabilities correlate at r = 0.69 (0.44 for the ensemble and 0.31 for LightGBM without
-ID; table below). The calls still disagree: 4 on track with WHO data (Kazakhstan, Armenia,
+probabilities correlate at r = 0.69, against 0.44 for the ensemble and 0.31 for LightGBM
+without ID. The calls still disagree: 4 on track with WHO data (Kazakhstan, Armenia,
 Denmark, Georgia) and none with GBD, so kappa is 0 (58 of 62 same call). The median 2040
-rate as a share of baseline is 0.76 with WHO data and 0.84 with GBD data.
+rate as a share of baseline is 0.76 with WHO data and 0.84 with GBD data. The GBD-side fit
+converges for all 62 countries. The WHO-side fit (the main projection fit) converges for
+only 2, and none of the 4 WHO on-track countries is among them. The three-model table is
+under "Cross-dataset validation" below.
 
 ### Pre-registered analysis
 
@@ -333,16 +398,15 @@ between GBD and Eurostat (0.65, 8 models), and not at all between WHO and Eurost
 (-0.23, 8 models; horizons 10 vs 3, and all Eurostat test windows fall in 2019–2023, the
 COVID period). All three are underpowered.
 
-In the pre-bayes run, with the ensemble as WHO's main model
-(`outputs_pre_bayes/cross/T7_who_vs_gbd.json`), the 2040 on-track probabilities on the
-62 countries in both WHO and GBD correlate weakly (Pearson r = 0.19). 60 of 62 countries
-(97%) get the same call, but only because nearly all are off track in both: Switzerland and Kazakhstan, on track with WHO data, are off
-track with GBD, and GBD has no on-track country, so Cohen's kappa is 0. The two
-assessments use different selected models (WHO: ensemble; GBD: LightGBM without ID), so
-this comparison mixes the effect of the data source with that of the model. After the
-takeover, WHO's main model is bayes. The current `T7_who_vs_gbd.json` gives r = 0.32 and
-58 of 62 same calls (94%), with kappa 0: Kazakhstan, Armenia, Denmark and Georgia are on
-track with WHO data and none is with GBD.
+T7 (`T7_who_vs_gbd.json`, F7) is the pre-registered comparison. It compares WHO's
+pre-registered selection (the ensemble, `T3_assessment_preregistered.csv` since the
+takeover) with GBD's main assessment, whatever the takeover; the models are recorded in
+the file. On the 62 countries in both WHO and GBD, the 2040 on-track probabilities
+correlate weakly (Pearson r = 0.19). 60 of 62 countries (97%) get the same call, but only
+because nearly all are off track in both: Switzerland and Kazakhstan, on track with WHO
+data, are off track with GBD, and GBD has no on-track country, so Cohen's kappa is 0. The
+two assessments use different selected models (WHO: ensemble; GBD: LightGBM without ID),
+so this comparison mixes the effect of the data source with that of the model.
 
 **Same model on both datasets (post hoc, `T7b_same_model.csv`).** This analysis was added
 after the results above were seen and is not part of the rule fixed in advance. Each
@@ -352,15 +416,16 @@ source differs:
 
 | Model | r (2040 p) | On track WHO / GBD | Kappa | Median 2040 rate / baseline, WHO / GBD |
 |---|---|---|---|---|
-| bayes (WHO's main model after the takeover) | 0.69 | 4 / 0 | 0.00 | 0.76 / 0.84 |
-| ensemble (WHO's pre-registered choice; pre-bayes run, `outputs_pre_bayes/cross/`) | 0.44 | 2 / 1 | -0.02 | 0.87 / 0.91 |
+| ensemble (WHO's pre-registered choice) | 0.44 | 2 / 1 | -0.02 | 0.87 / 0.91 |
 | LightGBM without ID (GBD's choice) | 0.31 | 0 / 0 | 1.00 | 0.89 / 0.88 |
+| bayes (WHO's main model after the takeover) | 0.69 | 4 / 0 | 0.00 | 0.76 / 0.84 |
 
-The bayes row is from the current run. The WHO-side bayes fit there is the main projection
-fit, which misses the convergence target (max R-hat 1.137). The GBD-side fit on the 62
-countries converges (max R-hat 1.007, no divergences). The ensemble is no longer a main
-model, so the current T7b does not refit it. Its row comes from the pre-bayes run, and
-`outputs/cross/T7b_assess_ensemble_*.csv` are stale leftovers from that run.
+T7b fits the pre-registered choices of both datasets, then the new WHO main model (bayes),
+and writes `T7b_assess_<model>_<dataset>.csv` for each. Files left over from earlier runs
+are removed. The WHO-side bayes fit is the main projection fit, which misses the
+convergence target (max R-hat 1.137; 2 of 62 countries pass the per-country flag). The
+GBD-side fit on the 62 countries converges (max R-hat 1.007, no divergences; all 62
+pass).
 
 Two things follow. First, the flat GBD projections in the main GBD assessment come from
 pooling: trained on all 201 GBD countries, LightGBM projects a median 2040 rate of 1.06
@@ -413,8 +478,9 @@ results may differ in the last digits across operating systems and CPUs. Outputs
 |---|---|
 | `data` | `clean_long.csv` (log rate), `clean_long_nofill.csv` (same, without gap filling), `exclusions.csv`, `imputations.csv`, `groups.csv` |
 | `backtest` | `backtest_h10.csv` (all models; `backtest_h3.csv` for eurostat), `backtest_h15.csv` (long-horizon supplement, who only) |
-| `evaluate` | `tables/T1_scores.csv` (MAE, RMSE, sMAPE, MASE, 80/95% coverage at h = 1, 5, 10; eurostat h = 1, 2, 3), `tables/T2_dm.csv` (country-level Diebold–Mariano-type tests against the selected model and drift, with Holm-adjusted p), `tables/T4_hybrid.csv`, `tables/T5_long_h.csv`, `selection.json` |
-| `project` | `tables/T3_assessment_{main,second_best,pre2020,covid_interp,nofill}.csv`, `tables/T3b_sensitivity_agreement.csv`, `projection_main.csv` |
+| `evaluate` | `tables/T1_scores.csv` (MAE, RMSE, sMAPE, MASE, 80/95% coverage at h = 1, 5, 10; eurostat h = 1, 2, 3), `tables/T2_dm.csv` (country-level Diebold–Mariano-type tests against the selected model and drift, with Holm-adjusted p), `tables/T4_hybrid.csv`, `tables/T5_long_h.csv`, `selection.json`; for h >= 10, the retrospective GBCI check `retro_probs.csv`, `tables/T9_retro_scores.csv`, `tables/T9b_retro_calibration.csv` |
+| `project` | `tables/T3_assessment_{main,second_best,pre2020,covid_interp,nofill}.csv`, `tables/T3b_sensitivity_agreement.csv`, `tables/T8_required_decline.csv`, `projection_main.csv` |
+| bayes (when in the model set) | backtest: `bayes_diagnostics.csv`; evaluate: `tables/T1b_scores_with_bayes.csv` (all origins, dev + test), `tables/T2b_dm_bayes.csv` (all origins), and for who `tables/T1b_scores_test.csv` (test origins, takeover cells), `tables/T1b_takeover_by_origin_subset.csv` and the `takeover` block in `selection.json`; project: `tables/T3_assessment_{bayes,preregistered}.csv` (bayes tables carry `max_rhat` and `bayes_converged` per country), `tables/T3_bayes_seed_sensitivity.csv` and `_counts.csv` (when bayes is the main model), `bayes_diagnostics_project.csv` |
 | `report` | `figures/F1`–`F6` (trajectories, MASE by horizon, coverage, on-track probability by region, fan charts, sensitivity) |
 | every stage | `manifest.json` (git commit, snapshot sha256, Python and package versions) |
 
@@ -488,6 +554,7 @@ be told apart from ETS, ARIMA, naive or the hybrid.
 posterior draws and propagates the uncertainty of its 2020 baseline, so the Gaussian
 approximation and the fixed baseline above apply only to the other models. Several bayes
 fits miss the convergence target, including the WHO test origin 2012 (R-hat 3.21) and the
-main WHO projection fit (R-hat 1.14); see the result summary. `src/gbci/config.py` and
+main WHO projection fit (R-hat 1.14). In that fit only 2 of 62 countries pass the
+per-country convergence flag, and no on-track country does; see the result summary. `src/gbci/config.py` and
 `src/gbci/models/bayes.py` are frozen at the git tag `bayes-frozen`. Any edit to them,
 committed or not, makes the pipeline refuse to run bayes.
