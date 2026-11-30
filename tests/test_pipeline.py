@@ -369,6 +369,140 @@ def test_is_frozen_checks_git_ancestry():
     assert _is_frozen("HEAD")
 
 
+def _git(repo, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                   cwd=repo, check=True, capture_output=True)
+
+
+def test_frozen_files_clean_in_temp_repo(tmp_path, monkeypatch):
+    """The frozen files must equal their content at the tag and have no uncommitted change."""
+    import gbci.pipeline as P
+    repo = tmp_path / "repo"
+    (repo / "src" / "gbci" / "models").mkdir(parents=True)
+    files = {f: repo / f for f in P.FROZEN_FILES}
+    for f, p in files.items():
+        p.write_text(f"# {f} v1\n")
+    (repo / "other.py").write_text("x = 1\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "v1")
+    monkeypatch.setattr(P, "REPO", repo)
+    assert not P._frozen_files_clean()  # no tag yet
+    _git(repo, "tag", P.FREEZE_TAG)
+    assert P._frozen_files_clean() and P._is_frozen()
+    (repo / "other.py").write_text("x = 2\n")  # other files may change
+    assert P._frozen_files_clean()
+    cfg = files["src/gbci/config.py"]
+    cfg.write_text("# changed\n")  # uncommitted change to a frozen file
+    assert not P._frozen_files_clean()
+    _git(repo, "commit", "-qam", "change config")  # committed, but differs from the tag
+    assert P._is_frozen() and not P._frozen_files_clean()
+    cfg.write_text("# src/gbci/config.py v1\n")
+    _git(repo, "commit", "-qam", "revert config")  # back to the tag's content
+    assert P._frozen_files_clean()
+    _git(repo, "add", "other.py")  # staged change elsewhere is fine
+    files["src/gbci/models/bayes.py"].write_text("# edited\n")
+    _git(repo, "add", "src/gbci/models/bayes.py")  # staged change to a frozen file is not
+    assert not P._frozen_files_clean()
+
+
+def test_guard_requires_frozen_files(tmp_path, synthetic_long, monkeypatch, capsys):
+    import gbci.pipeline as P
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: True)
+    monkeypatch.setattr(P, "_frozen_files_clean", lambda tag=P.FREEZE_TAG: False)
+    d = _seed_dir(tmp_path, "who", synthetic_long)
+    with pytest.raises(SystemExit) as e:
+        main(["backtest", "--out", str(tmp_path), "--models", "naive,bayes"])
+    assert e.value.code != 0
+    err = capsys.readouterr().err
+    assert "bayes-frozen" in err and "models/bayes.py" in err
+    assert not (d / "backtest_h10.csv").exists()  # refused before any model ran
+
+
+def test_require_frozen_returns_freeze_state(monkeypatch):
+    import gbci.pipeline as P
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: True)
+    monkeypatch.setattr(P, "_frozen_files_clean", lambda tag=P.FREEZE_TAG: True)
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    assert P.require_frozen("x") == {"tag_ancestor": True, "override": False,
+                                     "frozen_files_clean": True}
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)
+    monkeypatch.setattr(P, "_frozen_files_clean", lambda tag=P.FREEZE_TAG: False)
+    with pytest.raises(P.PipelineError):
+        P.require_frozen("x")
+    monkeypatch.setenv("GBCI_ALLOW_UNFROZEN", "1")
+    assert P.require_frozen("x") == {"tag_ancestor": False, "override": True,
+                                     "frozen_files_clean": False}
+
+
+def test_manifest_records_bayes_freeze(bayes_runs):
+    """Every stage that fits bayes records the freeze state; other stages and runs do not."""
+    man = json.loads((bayes_runs["a"] / "manifest.json").read_text())["stages"]
+    for stage in ("backtest", "project"):
+        fz = man[stage]["bayes_freeze"]
+        assert set(fz) == {"tag_ancestor", "override", "frozen_files_clean"}, stage
+        assert fz["override"] is True and all(isinstance(v, bool) for v in fz.values())
+    for stage in ("evaluate", "report"):
+        assert "bayes_freeze" not in man[stage], stage
+    man_b = json.loads((bayes_runs["b"] / "manifest.json").read_text())["stages"]
+    assert set(man_b) == set(STAGES) and not any("bayes_freeze" in s for s in man_b.values())
+
+
+def _copy_run(src, dst):
+    shutil.copytree(src, dst)
+    shutil.rmtree(dst / "tables")
+    for f in ("projection_main.csv", "bayes_diagnostics_project.csv"):
+        (dst / f).unlink(missing_ok=True)
+    return dst
+
+
+def test_evaluate_and_project_without_bayes_in_models(bayes_runs, tmp_path, monkeypatch):
+    """A backtest with bayes rows, evaluated and projected with --models excluding bayes,
+    gives the no-bayes results (and keeps the stored bayes probabilities)."""
+    import gbci.pipeline as P
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)  # must not be needed
+    b = bayes_runs["b"]
+    d = _copy_run(bayes_runs["a"], tmp_path / "who")
+    (d / "selection.json").unlink()
+    stored = pd.read_csv(d / "retro_probs.csv")
+    _stages(tmp_path, "who", "naive,drift", ["evaluate", "project"])
+    sa, sb = (json.loads((x / "selection.json").read_text()) for x in (d, b))
+    assert sa == sb and not {"takeover", "proposed", "main_model"} & set(sa)
+    for f in ("T1_scores.csv", "T2_dm.csv", "scores_by_h.csv", "T9_retro_scores.csv",
+              "T3_assessment_main.csv", "T3b_sensitivity_agreement.csv"):
+        pd.testing.assert_frame_equal(pd.read_csv(d / "tables" / f),
+                                      pd.read_csv(b / "tables" / f), check_exact=True)
+    for f in ("T1b_scores_with_bayes.csv", "T2b_dm_bayes.csv", "T3_assessment_bayes.csv"):
+        assert not (d / "tables" / f).exists(), f
+    assert not (d / "bayes_diagnostics_project.csv").exists()
+    probs = pd.read_csv(d / "retro_probs.csv")
+    pd.testing.assert_frame_equal(probs[probs.model == "bayes"].reset_index(drop=True),
+                                  stored[stored.model == "bayes"].reset_index(drop=True))
+    man = json.loads((d / "manifest.json").read_text())["stages"]
+    assert "bayes_freeze" not in man["project"]
+
+
+def test_project_without_bayes_ignores_bayes_main_model(bayes_runs, tmp_path, monkeypatch,
+                                                        capsys):
+    import gbci.pipeline as P
+    monkeypatch.delenv("GBCI_ALLOW_UNFROZEN", raising=False)
+    monkeypatch.setattr(P, "_is_frozen", lambda tag=P.FREEZE_TAG: False)  # must not be needed
+    b = bayes_runs["b"]
+    d = _copy_run(bayes_runs["c"], tmp_path / "who")
+    assert json.loads((d / "selection.json").read_text())["main_model"] == "bayes"
+    _stages(tmp_path, "who", "naive,drift", ["project"])
+    for f in ("T3_assessment_main.csv", "T3b_sensitivity_agreement.csv"):
+        pd.testing.assert_frame_equal(pd.read_csv(d / "tables" / f),
+                                      pd.read_csv(b / "tables" / f), check_exact=True)
+    pd.testing.assert_frame_equal(pd.read_csv(d / "projection_main.csv"),
+                                  pd.read_csv(b / "projection_main.csv"), check_exact=True)
+    assert not (d / "tables" / "T3_assessment_preregistered.csv").exists()
+    assert not (d / "bayes_diagnostics_project.csv").exists()
+    assert "bayes" in capsys.readouterr().out
+
+
 def test_bayes_dev_origins(tmp_path, synthetic_long, monkeypatch):
     import gbci.pipeline as P
     monkeypatch.setenv("GBCI_BAYES_FAST", "1")
@@ -382,6 +516,8 @@ def test_bayes_dev_origins(tmp_path, synthetic_long, monkeypatch):
     assert set(pd.read_csv(dev / "retro_probs.csv").origin) <= set(DEV_ORIGINS)
     assert set(pd.read_csv(dev / "bayes_diagnostics.csv").origin) == set(DEV_ORIGINS)
     assert not (d / "backtest_h10.csv").exists() and not (d / "backtest_h15.csv").exists()
+    fz = json.loads((d / "manifest.json").read_text())["stages"]["backtest"]["bayes_freeze"]
+    assert fz["tag_ancestor"] is False and fz["override"] is False
 
 
 def test_bayes_dev_origins_only_for_backtest(tmp_path, synthetic_long, capsys):
