@@ -1,5 +1,5 @@
 .PHONY: install test data backtest evaluate project report all crossdataset all-datasets \
-	bayes-dev check-reproduction
+	bayes-dev check-reproduction longchain
 
 DATASET ?= who
 PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python)
@@ -31,6 +31,11 @@ all-datasets:
 OUT ?= outputs
 bayes-dev:
 	$(PIPELINE) backtest --dataset who --bayes-origins dev --out $(OUT)
+
+# Post-freeze sensitivity: the main bayes projection refitted with 4 x (4000 + 8000) draws
+# (slow; not part of `all`). Needs the who project stage with bayes as the main model.
+longchain:
+	$(PIPELINE) longchain --dataset $(DATASET)
 
 # Old models' results must match the pre-bayes archive (spec 5.8) before new results are used.
 REPRO_OLD ?= outputs_pre_bayes

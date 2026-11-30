@@ -95,17 +95,47 @@ def assess(long_df: pd.DataFrame, model_name: str, end_year: int = 2040,
     return out
 
 
+# derived per-country quantities whose split R-hat / ESS ``derived_convergence`` reports:
+# the 2020 baseline level, the predicted log rate at each checkpoint, and the log ratio of
+# that prediction to the baseline (the quantity p_on_track thresholds)
+DERIVED_QUANTITIES = ("mu_2020", *(f"y_{y}" for y in CHECKPOINTS),
+                      *(f"log_ratio_{y}" for y in CHECKPOINTS))
+
+
+def derived_convergence(draws: dict[str, np.ndarray], ids, num_chains: int) -> pd.DataFrame:
+    """Split R-hat and effective sample size (NumPyro's ``split_gelman_rubin`` and
+    ``effective_sample_size``) of derived per-country quantities.
+
+    ``draws[name]`` is (S, C) with the S draws in chain-major order, as ``fit_bayes`` stores
+    them (it flattens NumPyro's (chain, sample) arrays): chain 0's samples, then chain 1's,
+    and so on. They are reshaped to (num_chains, S / num_chains, C)."""
+    from numpyro.diagnostics import effective_sample_size, split_gelman_rubin
+
+    rows = []
+    for name, x in draws.items():
+        x = np.asarray(x, dtype=float)
+        S, C = x.shape
+        if S % num_chains:
+            raise ValueError(f"{S} draws do not split into {num_chains} chains")
+        g = x.reshape(num_chains, S // num_chains, C)
+        rh, ess = np.atleast_1d(split_gelman_rubin(g)), np.atleast_1d(effective_sample_size(g))
+        rows += [(uid, name, float(rh[c]), float(ess[c])) for c, uid in enumerate(ids)]
+    return pd.DataFrame(rows, columns=["unique_id", "quantity", "rhat", "ess"])
+
+
 def assess_bayes(long_df: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame | None = None,
                  end_year: int = 2040, checkpoints=CHECKPOINTS,
                  profile: DatasetProfile = PROFILES["who"],
                  bayes_kwargs: dict | None = None, diagnostics: list | None = None,
-                 analysis: str | None = None) -> pd.DataFrame:
+                 analysis: str | None = None, derived: list | None = None) -> pd.DataFrame:
     """Draw-based assessment from one Bayesian fit: per posterior draw the 2020 latent level
     sets the threshold, and p_on_track is the share of draws of y at the checkpoint below it.
 
     ``bayes_kwargs`` defaults to ``config.bayes_settings()``. Given a ``diagnostics`` list, the
     fit's diagnostics are appended to it with an ``analysis`` column (``analysis`` or
-    "bayes"); the dataset and ``analysis`` also name the fit in convergence warnings."""
+    "bayes"); the dataset and ``analysis`` also name the fit in convergence warnings. Given a
+    ``derived`` list, the split R-hat / ESS of the derived quantities (DERIVED_QUANTITIES,
+    over all draws) are appended to it, labelled the same way."""
     from gbci.models.bayes import fit_bayes, level_draws, predict_draws
     if end_year < max(checkpoints):
         raise ValueError("end_year must be >= the last checkpoint")
@@ -123,6 +153,9 @@ def assess_bayes(long_df: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame
     base = level_draws(fit, BASELINE_YEAR, seed)
     step = math.log(1 - ANNUAL_REDUCTION)
     rows = []
+    dq = {"mu_2020": base}
+    for year in checkpoints:
+        dq[f"y_{year}"] = np.full(base.shape, np.nan)
     for c, uid in enumerate(fit.ids):
         for year in checkpoints:
             k = int(year - last[c]) - 1
@@ -130,6 +163,7 @@ def assess_bayes(long_df: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame
                 warnings.warn(f"no forecast row for (country, year): {[(uid, year)]}")
                 continue
             y = y_draws[:, c, k]
+            dq[f"y_{year}"][:, c] = y
             thr = base[:, c] + (year - BASELINE_YEAR) * step
             rows.append(dict(
                 unique_id=uid, model="bayes", year=int(year),
@@ -139,6 +173,11 @@ def assess_bayes(long_df: pd.DataFrame, groups: pd.Series, missing: pd.DataFrame
                 lo95_rate=math.exp(np.quantile(y, 0.025)),
                 hi95_rate=math.exp(np.quantile(y, 0.975)),
                 p_on_track=prob_below_draws(y, thr)))
+    if derived is not None:
+        for year in checkpoints:
+            dq[f"log_ratio_{year}"] = dq[f"y_{year}"] - base
+        derived.append(derived_convergence(dq, fit.ids, kw.get("num_chains", 4)).assign(
+            analysis=name))
     out = pd.DataFrame(rows, columns=COLS)
     conv = country_convergence(fit.diagnostics, fit.ids, kw.get("rhat_max", 1.01),
                                kw.get("num_chains", 4))
@@ -303,3 +342,45 @@ def sensitivity_agreement(res: dict[str, pd.DataFrame], checkpoints=CHECKPOINTS)
                 calls_changed=";".join(sorted(shared[ca.to_numpy() != cb.to_numpy()])),
                 main_on_track_missing=";".join(sorted(on_main - set(b.index)))))
     return pd.DataFrame(rows, columns=AGREEMENT_COLS)
+
+
+LONGCHAIN_COUNT_COLS = [
+    "year", "n_countries", "on_track_main", "on_track_longchain", "n_converged_main",
+    "n_converged_longchain", "n_converged_both", "on_track_main_converged",
+    "on_track_longchain_converged", "on_track_main_converged_both",
+    "on_track_longchain_converged_both", "n_calls_changed", "calls_changed"]
+
+
+def longchain_comparison(main: pd.DataFrame, alt: pd.DataFrame, name: str = "longchain"
+                         ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Per country and year, the main bayes assessment next to a refit ``alt`` (p_on_track,
+    max_rhat, bayes_converged, the on-track call), and per year the on-track counts under
+    each fit: all countries, countries converged in that fit, and countries converged in
+    both. ``calls_changed`` lists the countries whose call differs."""
+    cols = ["unique_id", "year", "p_on_track", "max_rhat", "bayes_converged"]
+    m = main[cols].merge(alt[cols], on=["unique_id", "year"], suffixes=("_main", f"_{name}"))
+    m = m.rename(columns={"p_on_track_main": "p_main", f"p_on_track_{name}": f"p_{name}",
+                          "bayes_converged_main": "converged_main",
+                          f"bayes_converged_{name}": f"converged_{name}"})
+    for f in ("main", name):
+        m[f"converged_{f}"] = m[f"converged_{f}"].fillna(False).astype(bool)
+        m[f"on_track_{f}"] = m[f"p_{f}"] >= CLASS_THRESHOLD
+    m["call_changed"] = m.on_track_main != m[f"on_track_{name}"]
+    per = m.sort_values(["unique_id", "year"]).reset_index(drop=True)
+    rows = []
+    for year, g in per.groupby("year"):
+        cm, ca = g.converged_main, g[f"converged_{name}"]
+        om, oa = g.on_track_main, g[f"on_track_{name}"]
+        both = cm & ca
+        rows.append({
+            "year": int(year), "n_countries": len(g), "on_track_main": int(om.sum()),
+            f"on_track_{name}": int(oa.sum()), "n_converged_main": int(cm.sum()),
+            f"n_converged_{name}": int(ca.sum()), "n_converged_both": int(both.sum()),
+            "on_track_main_converged": int((om & cm).sum()),
+            f"on_track_{name}_converged": int((oa & ca).sum()),
+            "on_track_main_converged_both": int((om & both).sum()),
+            f"on_track_{name}_converged_both": int((oa & both).sum()),
+            "n_calls_changed": int(g.call_changed.sum()),
+            "calls_changed": ";".join(sorted(g.unique_id[g.call_changed]))})
+    return per, pd.DataFrame(rows).reindex(columns=[c.replace("longchain", name)
+                                                    for c in LONGCHAIN_COUNT_COLS])

@@ -678,3 +678,51 @@ def test_f1_labels_main_model_after_takeover(bayes_runs, monkeypatch):
     R.make_report(bayes_runs["a"], PROFILES["who"])  # no takeover: main model is best
     a_sel = json.loads((bayes_runs["a"] / "selection.json").read_text())
     assert seen["f1"] == a_sel["best"] and seen["proj"] == {a_sel["best"]}
+
+
+# ---------------------------------------------------------------- long-chain refit (Task 8b)
+
+def test_longchain_settings_only_change_run_length(monkeypatch):
+    import gbci.pipeline as P
+    from gbci.config import bayes_settings
+    monkeypatch.delenv("GBCI_BAYES_FAST", raising=False)
+    s, base = P.longchain_settings(), bayes_settings()
+    assert (s["num_warmup"], s["num_samples"], s["num_chains"]) == (4000, 8000, 4)
+    assert {k: v for k, v in s.items() if k not in ("num_warmup", "num_samples")} == \
+        {k: v for k, v in base.items() if k not in ("num_warmup", "num_samples")}
+    assert "seed" not in s  # seed 42, as the main fit
+
+
+def test_longchain_stage(bayes_runs, tmp_path, monkeypatch):
+    monkeypatch.setenv("GBCI_BAYES_FAST", "1")
+    monkeypatch.setenv("GBCI_ALLOW_UNFROZEN", "1")
+    root = tmp_path / "c"
+    shutil.copytree(bayes_runs["c"].parent, root)
+    d = root / "who"
+    main(["longchain", "--dataset", "who", "--out", str(root), "--models", "naive,drift,bayes"])
+    t = d / "tables"
+    per = pd.read_csv(t / "T3_bayes_longchain.csv")
+    assert set(per.year) == {2030, 2040} and per.unique_id.nunique() == 4
+    m = pd.read_csv(t / "T3_assessment_main.csv")
+    pd.testing.assert_series_equal(
+        per.set_index(["unique_id", "year"]).p_main.sort_index(),
+        m.set_index(["unique_id", "year"]).p_on_track.sort_index(), check_names=False)
+    counts = pd.read_csv(t / "T3_bayes_longchain_counts.csv")
+    assert set(counts.year) == {2030, 2040} and "n_calls_changed" in counts
+    der = pd.read_csv(t / "T3_bayes_derived_rhat.csv")
+    assert set(der.fit) == {"main", "longchain"} and {"rhat", "ess", "quantity"} <= set(der.columns)
+    diag = pd.read_csv(d / "bayes_diagnostics_project.csv")
+    assert "longchain" in set(diag.analysis) and "main" in set(diag.analysis)
+    man = json.loads((d / "manifest.json").read_text())
+    lc = man["stages"]["longchain"]
+    assert "bayes_freeze" in lc and lc["settings"]["num_samples"] > 0
+
+
+def test_longchain_needs_bayes_main_model(bayes_runs, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GBCI_BAYES_FAST", "1")
+    monkeypatch.setenv("GBCI_ALLOW_UNFROZEN", "1")
+    root = tmp_path / "a"
+    shutil.copytree(bayes_runs["a"].parent, root)  # main_model = pre-registered best
+    with pytest.raises(SystemExit):
+        main(["longchain", "--dataset", "who", "--out", str(root), "--models", "naive,drift,bayes"])
+    assert "main model" in capsys.readouterr().err

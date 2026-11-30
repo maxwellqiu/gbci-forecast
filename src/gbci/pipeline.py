@@ -1,6 +1,6 @@
 """Command-line pipeline.
 
-    python -m gbci.pipeline {data,backtest,evaluate,project,report,all,crossdataset}
+    python -m gbci.pipeline {data,backtest,evaluate,project,report,all,crossdataset,longchain}
         [--dataset who|gbd|eurostat] [--refresh] [--out DIR] [--models a,b,...]
         [--bayes-origins dev|all]
 
@@ -18,7 +18,9 @@ requires a commit at or after the git tag ``bayes-frozen`` whose FROZEN_FILES
 (``models/bayes.py``, ``config.py``) are identical to the tag and have no uncommitted
 changes (spec 5.3); ``GBCI_ALLOW_UNFROZEN=1`` bypasses that check in tests. Every stage that
 fits bayes records the freeze state in ``manifest.json`` (``stages.<stage>.bayes_freeze``).
-``GBCI_BAYES_FAST=1`` shortens the fits (tests and CI only).
+``GBCI_BAYES_FAST=1`` shortens the fits (tests and CI only). ``longchain`` (not part of
+``all``) is a post-freeze sensitivity analysis: the main bayes projection refitted with longer
+chains, every other setting frozen (``stage_longchain``).
 """
 import argparse
 import math
@@ -46,7 +48,8 @@ from gbci.evaluate import (
 from gbci.models.ensemble import add_ensemble
 from gbci.models.registry import get_forecaster
 from gbci.project import (
-    assess_bayes, bayes_seed_sensitivity, project, run_assessments, sensitivity_agreement,
+    assess_bayes, bayes_seed_sensitivity, longchain_comparison, project, run_assessments,
+    sensitivity_agreement,
 )
 from gbci.manifest import REPO, update_manifest
 from gbci.retro import retro_calibration, retro_probs_gaussian, retro_samples, retro_scores
@@ -60,6 +63,17 @@ FREEZE_TAG = "bayes-frozen"
 FROZEN_FILES = ("src/gbci/models/bayes.py", "src/gbci/config.py")  # relative to REPO
 NO_IMPUTATIONS = pd.DataFrame(columns=["unique_id", "ds", "bridge_end"])
 BAYES_SENSITIVITY_SEEDS = (1, 2)  # refits of the main bayes assessment (seed 42 is the main)
+# Post-freeze sensitivity (the author's decision after seeing the Task 8 convergence results):
+# the main bayes projection refitted with longer chains, every other setting frozen.
+LONGCHAIN = dict(num_warmup=4000, num_samples=8000)
+LONGCHAIN_FAST = dict(num_warmup=100, num_samples=200)  # with GBCI_BAYES_FAST=1 (tests only)
+
+
+def longchain_settings() -> dict:
+    """``config.bayes_settings()`` with only the run length replaced (seed unchanged, 42)."""
+    s = bayes_settings()
+    s.update(LONGCHAIN_FAST if os.environ.get("GBCI_BAYES_FAST") == "1" else LONGCHAIN)
+    return s
 
 
 class PipelineError(Exception):
@@ -640,8 +654,74 @@ def stage_report(run: Run) -> None:
           + (f"; skipped {', '.join(skipped)}" if skipped else ""))
 
 
+# ---------------------------------------------------------------- longchain (post freeze)
+
+def stage_longchain(run: Run) -> dict:
+    """Post-freeze sensitivity analysis, not part of ``all``: the main bayes projection
+    (selection ``main_model`` must be bayes) refitted with 4 chains x (4000 warmup + 8000
+    samples), seed 42, every other setting as frozen (``longchain_settings``), next to a
+    refit of the main fit with the frozen settings (identical to T3_assessment_main).
+
+    Writes T3_bayes_longchain.csv (per country and year), T3_bayes_longchain_counts.csv and
+    T3_bayes_derived_rhat.csv (split R-hat / ESS of the derived quantities over all draws,
+    both fits), and adds the long fit's diagnostics to bayes_diagnostics_project.csv as
+    analysis "longchain". Returns the manifest record."""
+    if "bayes" not in run.models:
+        raise PipelineError("longchain refits the bayes model, which is not in the model set")
+    sel = run.out / "selection.json"
+    if not sel.exists():
+        raise PipelineError(f"{sel} not found; run the evaluate stage first")
+    if read_main_model(sel) != "bayes":
+        raise PipelineError(f"longchain refits the main bayes projection, but the main model "
+                            f"in {sel} is {read_main_model(sel)!r}")
+    freeze = require_frozen(f"the long-chain bayes refit on {run.dataset}")
+    long_df, imp, groups = _read_long(run), _read_imputations(run), _read_groups(run)
+    base_kw, long_kw = bayes_settings(), longchain_settings()
+    print(f"  [longchain] main settings: {base_kw}")
+    print(f"  [longchain] long settings: {long_kw}")
+    derived, diags, wall = [], [], {}
+    t0 = time.perf_counter()
+    main_t3 = assess_bayes(long_df, groups, imp, end_year=END_YEAR, profile=run.profile,
+                           bayes_kwargs=base_kw, derived=derived, analysis="main")
+    wall["main_refit_s"] = round(time.perf_counter() - t0, 1)
+    t0 = time.perf_counter()
+    long_t3 = assess_bayes(long_df, groups, imp, end_year=END_YEAR, profile=run.profile,
+                           bayes_kwargs=long_kw, diagnostics=diags, derived=derived,
+                           analysis="longchain")
+    wall["longchain_s"] = round(time.perf_counter() - t0, 1)
+    stored = run.tables / "T3_assessment_main.csv"
+    if stored.exists():
+        old = pd.read_csv(stored, dtype={"unique_id": str}).set_index(["unique_id", "year"])
+        new = main_t3.set_index(["unique_id", "year"])
+        same = old.p_on_track.reindex(new.index).equals(new.p_on_track)
+        print(f"  [longchain] main refit identical to {stored.name}: {same}")
+    per, counts = longchain_comparison(main_t3, long_t3)
+    _write(per, run.tables / "T3_bayes_longchain.csv")
+    _write(counts, run.tables / "T3_bayes_longchain_counts.csv")
+    der = pd.concat(derived, ignore_index=True).rename(columns={"analysis": "fit"})
+    _write(der[["fit", "unique_id", "quantity", "rhat", "ess"]],
+           run.tables / "T3_bayes_derived_rhat.csv")
+    dpath = run.out / "bayes_diagnostics_project.csv"
+    old_diag = pd.read_csv(dpath) if dpath.exists() else pd.DataFrame()
+    if len(old_diag) and "analysis" in old_diag:
+        old_diag = old_diag[old_diag.analysis != "longchain"]
+    _write(pd.concat([old_diag, *diags], ignore_index=True), dpath)
+    for r in counts.itertuples():
+        print(f"  [longchain] {r.year}: on track main {r.on_track_main}, long "
+              f"{r.on_track_longchain}; converged main {r.n_converged_main}, long "
+              f"{r.n_converged_longchain} of {r.n_countries}; {r.n_calls_changed} calls changed "
+              f"({r.calls_changed or '-'})")
+    for f, g in der.groupby("fit", sort=False):
+        bad = g[g.rhat > long_kw["rhat_max"]]
+        print(f"  [longchain] derived quantities, {f} fit: max R-hat {g.rhat.max():.4f}, "
+              f"{bad.unique_id.nunique()} countries with any R-hat > {long_kw['rhat_max']}, "
+              f"min ESS {g.ess.min():.0f}")
+    print(f"  [longchain] wall time: {wall}")
+    return {"bayes_freeze": freeze, "settings": long_kw, "wall_time": wall}
+
+
 STAGE_FUNCS = {"data": stage_data, "backtest": stage_backtest, "evaluate": stage_evaluate,
-               "project": stage_project, "report": stage_report}
+               "project": stage_project, "report": stage_report, "longchain": stage_longchain}
 
 
 # ---------------------------------------------------------------- crossdataset
@@ -756,7 +836,7 @@ def _same_model_t7b(out: Path, cross: Path) -> dict | None:
 
 def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="python -m gbci.pipeline", description=__doc__.split("\n")[0])
-    ap.add_argument("stage", choices=[*STAGES, "all", "crossdataset"])
+    ap.add_argument("stage", choices=[*STAGES, "all", "crossdataset", "longchain"])
     ap.add_argument("--dataset", choices=sorted(PROFILES), default="who")
     ap.add_argument("--refresh", action="store_true", help="re-download raw snapshots (data stage)")
     ap.add_argument("--out", type=Path, default=None, help=f"output root (default: {OUTPUTS})")

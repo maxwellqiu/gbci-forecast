@@ -261,3 +261,52 @@ def test_bayes_seed_sensitivity(synthetic_long, groups4, bayes_kwargs):
     s1 = per[(per.seed == 1) & (per.year == 2030)]
     assert r.on_track == int((s1.p_on_track >= 0.5).sum()) and r.n_countries == 4
     assert r.on_track_converged == int(((s1.p_on_track >= 0.5) & s1.bayes_converged).sum())
+
+
+# ---------------------------------------------------------------- derived R-hat, long chains
+
+def test_derived_convergence_reads_chain_major_draws():
+    rng = np.random.default_rng(0)
+    chains, n = 4, 500
+    good = rng.normal(size=(chains * n, 1))
+    # chain k is shifted by k: only a chain-major reshape exposes the disagreement
+    bad = (rng.normal(size=(chains, n)) + np.arange(chains)[:, None]).reshape(-1, 1)
+    d = P.derived_convergence({"q": np.hstack([good, bad])}, ["GOOD", "BAD"], num_chains=chains)
+    d = d.set_index("unique_id")
+    assert list(d.columns) == ["quantity", "rhat", "ess"]
+    assert d.loc["GOOD", "rhat"] < 1.01 and d.loc["BAD", "rhat"] > 1.5
+    assert d.loc["GOOD", "ess"] > d.loc["BAD", "ess"]
+    with pytest.raises(ValueError, match="chains"):
+        P.derived_convergence({"q": good[:-1]}, ["GOOD"], num_chains=chains)
+
+
+def test_assess_bayes_derived_quantities(synthetic_long, groups4, bayes_kwargs):
+    derived = []
+    out = P.assess_bayes(synthetic_long, groups4, bayes_kwargs=bayes_kwargs, derived=derived,
+                         analysis="main")
+    d = derived[0]
+    assert set(d.analysis) == {"main"} and set(d.unique_id) == set(out.unique_id)
+    assert set(d.quantity) == set(P.DERIVED_QUANTITIES)
+    assert d.ess.gt(0).all()
+
+
+def test_longchain_comparison():
+    def t3(ps, conv, rh):
+        rows = [dict(unique_id=u, model="bayes", year=y, p_on_track=p, max_rhat=r,
+                     bayes_converged=c)
+                for (u, c, r), pp in zip(zip("ABC", conv, rh), ps) for y, p in zip((2030, 2040), pp)]
+        return pd.DataFrame(rows)
+    main = t3([(0.6, 0.55), (0.4, 0.3), (0.7, 0.2)], [False, True, False], [1.05, 1.0, 1.2])
+    alt = t3([(0.6, 0.45), (0.52, 0.3), (0.7, 0.2)], [True, True, False], [1.0, 1.0, 1.02])
+    per, counts = P.longchain_comparison(main, alt)
+    assert {"p_main", "p_longchain", "max_rhat_main", "max_rhat_longchain", "converged_main",
+            "converged_longchain", "call_changed"} <= set(per.columns)
+    c = counts.set_index("year")
+    assert list(counts.columns) == P.LONGCHAIN_COUNT_COLS
+    assert c.loc[2030, "on_track_main"] == 2 and c.loc[2030, "on_track_longchain"] == 3
+    assert c.loc[2030, "n_calls_changed"] == 1 and c.loc[2030, "calls_changed"] == "B"
+    assert c.loc[2040, "calls_changed"] == "A"
+    assert c.loc[2030, "n_converged_main"] == 1 and c.loc[2030, "n_converged_longchain"] == 2
+    assert c.loc[2030, "on_track_main_converged"] == 0
+    assert c.loc[2030, "on_track_longchain_converged"] == 2  # A and B
+    assert c.loc[2030, "n_converged_both"] == 1 and c.loc[2030, "on_track_longchain_converged_both"] == 1
