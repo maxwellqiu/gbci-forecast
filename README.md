@@ -169,7 +169,7 @@ Georgia in 2040 (0.517; 0.500 and 0.497).
 author decided on it after seeing the convergence results above, and it does not change the
 main result or the takeover. `make longchain DATASET=who` refits the main WHO projection
 with 4 chains x (4000 warmup + 8000 samples), seed 42, every other setting frozen. All
-32,000 draws are used, with no thinning; the long fit took 560 s, and peak memory was
+32,000 draws are used, with no thinning; the long fit took 563 s in the latest run, and peak memory was
 6.2 GB. The same stage refits the main fit with the frozen settings, and that refit
 reproduces `T3_assessment_main.csv` exactly. Results are in `T3_bayes_longchain.csv`,
 `T3_bayes_longchain_counts.csv` and `T3_bayes_derived_rhat.csv`, and the diagnostics are in
