@@ -345,8 +345,10 @@ Kazakhstan) and 2 for 2040 (Switzerland, Kazakhstan); the median 2040 probabilit
 Since the takeover, this is the `preregistered` sensitivity analysis
 (`T3_assessment_preregistered.csv`, same counts). These calls are fragile. Agreement is the
 share of countries with the same call at p = 0.5, and Cohen's kappa corrects it for
-chance. The table below is from the pre-bayes run, with the ensemble as the main model
-(`outputs_pre_bayes/who/tables/T3b_sensitivity_agreement.csv`). In the current
+chance. The table below compares the ensemble's own sensitivity analyses with the
+ensemble's main assessment (`T3b_preregistered_agreement.csv`, with
+`T3_preregistered_{pre2020,covid_interp,nofill}.csv`; written by the project stage after
+the takeover and identical to the pre-bayes run, checked by `make check-reproduction`). In
 `T3b_sensitivity_agreement.csv` and F6 the comparisons are made against bayes (above).
 
 | Analysis | On track 2030 | On track 2040 | Same call 2030 / 2040 | Kappa 2030 / 2040 |
@@ -524,7 +526,7 @@ results may differ in the last digits across operating systems and CPUs. Outputs
 | `backtest` | `backtest_h10.csv` (all models; `backtest_h3.csv` for eurostat), `backtest_h15.csv` (long-horizon supplement, who only) |
 | `evaluate` | `tables/T1_scores.csv` (MAE, RMSE, sMAPE, MASE, 80/95% coverage at h = 1, 5, 10; eurostat h = 1, 2, 3), `tables/T2_dm.csv` (country-level Diebold–Mariano-type tests against the selected model and drift, with Holm-adjusted p), `tables/T4_hybrid.csv`, `tables/T5_long_h.csv`, `selection.json`; for h >= 10, the retrospective GBCI check `retro_probs.csv`, `tables/T9_retro_scores.csv`, `tables/T9b_retro_calibration.csv` |
 | `project` | `tables/T3_assessment_{main,second_best,pre2020,covid_interp,nofill}.csv`, `tables/T3b_sensitivity_agreement.csv`, `tables/T8_required_decline.csv`, `projection_main.csv` |
-| bayes (when in the model set) | backtest: `bayes_diagnostics.csv`; evaluate: `tables/T1b_scores_with_bayes.csv` (all origins, dev + test), `tables/T2b_dm_bayes.csv` (all origins), and for who `tables/T1b_scores_test.csv` (test origins, takeover cells), `tables/T1b_takeover_by_origin_subset.csv` and the `takeover` block in `selection.json`; project: `tables/T3_assessment_{bayes,preregistered}.csv` (bayes tables carry `max_rhat` and `bayes_converged` per country), `tables/T3_bayes_seed_sensitivity.csv` and `_counts.csv` (when bayes is the main model), `bayes_diagnostics_project.csv`; `make longchain DATASET=who` (post-freeze, not part of `all`): `tables/T3_bayes_longchain.csv`, `_counts.csv`, `tables/T3_bayes_derived_rhat.csv` |
+| bayes (when in the model set) | backtest: `bayes_diagnostics.csv`; evaluate: `tables/T1b_scores_with_bayes.csv` (all origins, dev + test), `tables/T2b_dm_bayes.csv` (all origins), and for who `tables/T1b_scores_test.csv` (test origins, takeover cells), `tables/T1b_takeover_by_origin_subset.csv` and the `takeover` block in `selection.json`; project: `tables/T3_assessment_{bayes,preregistered}.csv` (bayes tables carry `max_rhat` and `bayes_converged` per country), after a takeover also the pre-registered model's `tables/T3_preregistered_{pre2020,covid_interp,nofill}.csv` and `tables/T3b_preregistered_agreement.csv`, `tables/T3_bayes_seed_sensitivity.csv` and `_counts.csv` (when bayes is the main model), `bayes_diagnostics_project.csv`; `make longchain DATASET=who` (post-freeze, not part of `all`): `tables/T3_bayes_longchain.csv`, `_counts.csv`, `tables/T3_bayes_derived_rhat.csv` |
 | `report` | `figures/F1`–`F6` (trajectories, MASE by horizon, coverage, on-track probability by region, fan charts, sensitivity) |
 | every stage | `manifest.json` (git commit, snapshot sha256, Python and package versions) |
 

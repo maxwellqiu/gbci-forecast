@@ -342,7 +342,9 @@ ensemble); (b) the pre-registered second-best model; (c) `pre2020`, fitting and 
 from data up to 2019 only (for the proposed model the baseline is then that fit's forecast
 of the 2020 level); (d) `covid_interp`, replacing 2020 and 2021 by log-linear interpolation
 between observed 2019 and 2022 values; (e) `nofill`, reloading the data without gap filling
-(49 countries qualify). Analyses (c)–(e) used the main model. Agreement with the main
+(49 countries qualify). Analyses (c)–(e) used the main model; they were also run with the
+pre-registered selection, exactly as in the pre-registered analysis, and compared with its
+own main assessment. Agreement with the main
 analysis is reported as the share of countries with the same call, Cohen's kappa
 [@cohen1960] and the Pearson correlation of probabilities. The main fit of the proposed
 model was also repeated with seeds 1 and 2, all other settings frozen.
@@ -657,6 +659,28 @@ pre-registered second-best model, data up to 2019, 2020–21 interpolated and no
 filling. Grey lines mark the 0.5 threshold.
 <!-- outputs/who/figures/F6_sensitivity.png -->
 
+**Sensitivity of the pre-registered selection.** The same sensitivity analyses applied to
+the pre-registered ensemble, compared with the ensemble's own main assessment, gave the
+results of the pre-registered analysis (Table 8). With data up to 2019 only, no country was
+on track in either year, so every on-track call of the ensemble depends on data from 2020
+onwards. With ETS, Belgium and Denmark joined in 2030, and Armenia, Belgium, Denmark, Israel
+and Latvia in 2040. Interpolating 2020–21 removed only Georgia in 2030. Without gap
+filling, Armenia and Georgia leave the analysis. These tables are identical to those of the
+run made before the proposed model was added.
+[who/T3b_preregistered_agreement, who/T3_preregistered_pre2020,
+who/T3_preregistered_covid_interp, who/T3_preregistered_nofill]
+
+**Table 8. Number of countries on track and agreement with the ensemble's main assessment,
+WHO, pre-registered selection.**
+
+| Analysis | On track 2030 | On track 2040 | Same call 2030 / 2040 | Kappa 2030 / 2040 |
+|---|---|---|---|---|
+| Pre-registered selection (ensemble) | 5 | 2 | – | – |
+| Second-best model (ETS) | 7 | 7 | 97% / 92% | 0.82 / 0.42 |
+| Data up to 2019 only | 0 | 0 | 92% / 97% | 0.00 / 0.00 |
+| 2020–21 interpolated | 4 | 2 | 98% / 100% | 0.88 / 1.00 |
+| No gap filling (48 shared countries) | 3 | 2 | 100% / 100% | 1.00 / 1.00 |
+
 **Seeds and longer chains.** Refitting with seeds 1 and 2 gave 5 countries on track for 2030
 and 3 for 2040; both refits also missed the convergence target (Table 6). The probabilities
 varied little between seeds: for countries on track under any seed, by at most 0.021
@@ -671,7 +695,7 @@ changed: Israel 2030, from 0.503 to 0.494. No probability moved by more than 0.0
 and Denmark (2040) converged; Kazakhstan, Georgia and Armenia did not.
 [who/T3_bayes_seed_sensitivity, who/T3_bayes_longchain, who/T3_bayes_derived_rhat]
 
-**Table 8. On-track counts and convergence of the main WHO fit across seeds and run
+**Table 9. On-track counts and convergence of the main WHO fit across seeds and run
 lengths.** The long-chain refit was decided after the convergence results were seen.
 
 | Fit | On track 2030 / 2040 | Countries converged | On track and converged, 2030 / 2040 |
@@ -751,7 +775,7 @@ dataset's pre-registered selected model.**
 <!-- outputs/cross/F7_who_vs_gbd_p.png -->
 
 **Post hoc, same model on both datasets.** Holding the model fixed raised the correlation
-but did not reconcile the calls (Table 9). With the ensemble, Switzerland and Kazakhstan
+but did not reconcile the calls (Table 10). With the ensemble, Switzerland and Kazakhstan
 were on track with WHO data and Armenia with GBD data, with no country in common
 (kappa −0.02). With the proposed model the correlation was highest (r = 0.69), but 4
 countries were on track with WHO data (Kazakhstan, Armenia, Denmark, Georgia) and none
@@ -764,7 +788,7 @@ the same 62 countries was 1.06 times baseline. Pooling with countries whose rate
 rising therefore flattened the projections of countries whose rates are falling.
 [cross/T7b_same_model, gbd/T3_assessment_main]
 
-**Table 9. WHO against GBD 2040 assessment with the model held fixed (post hoc; 62 shared
+**Table 10. WHO against GBD 2040 assessment with the model held fixed (post hoc; 62 shared
 countries).**
 
 | Model | r | On track WHO / GBD | Kappa | Median 2040 rate / baseline, WHO / GBD |
@@ -807,7 +831,7 @@ With the proposed model, few countries are on the GBCI path: 6 of 62 for 2030 an
 median decline of the last decade. This aggregate conclusion held in every sensitivity
 analysis and in the GBD validation. The identity of the on-track countries did not. The
 calls changed with the model, almost disappeared when data from 2020 onwards were
-excluded, depended on gap filling for two countries, and differed between WHO and GBD
+excluded (with the pre-registered ensemble, they disappeared entirely), depended on gap filling for two countries, and differed between WHO and GBD
 data even when the model was held fixed. Except for Kazakhstan, every on-track
 probability was within 0.15 of the 0.5 threshold, and none of the on-track countries met
 the per-country convergence flag in the main fit.
@@ -911,10 +935,11 @@ share calendar years; the reported p values may therefore be too small. The test
 proposed model against the ensemble pools the development and test origins.
 
 Ninth, gap filling created two of the six 2030 on-track countries, and every on-track
-call except Denmark's depended on data from 2020 onwards, a period affected by COVID-19.
+call except Denmark's depended on data from 2020 onwards, a period affected by COVID-19;
+with the pre-registered ensemble, every on-track call did.
 
 Finally, several analyses were added after results were seen and should be read as
-exploratory: the same-model comparison of WHO and GBD (Table 9), the takeover by origin
+exploratory: the same-model comparison of WHO and GBD (Table 10), the takeover by origin
 subset (Table 4, all rows but the first), the long-chain refit and the baseline-level
 R-hat.
 
@@ -983,8 +1008,10 @@ projected rate with 95% interval, probability and per-country convergence flag f
 and 2040. (`outputs/who/tables/T3_assessment_main.csv`)
 
 **S2 Table. On-track probabilities by country, WHO, sensitivity analyses.** Pre-registered
-selection, second-best model, data up to 2019, 2020–21 interpolated and no gap filling.
-(`outputs/who/tables/T3_assessment_*.csv`, `T3b_sensitivity_agreement.csv`)
+selection, second-best model, data up to 2019, 2020–21 interpolated and no gap filling, with
+the main model and with the pre-registered selection.
+(`outputs/who/tables/T3_assessment_*.csv`, `T3_preregistered_*.csv`,
+`T3b_sensitivity_agreement.csv`, `T3b_preregistered_agreement.csv`)
 
 **S3 Table. Convergence diagnostics of every fit of the proposed model.** R-hat, effective
 sample size and divergent transitions per parameter. (`outputs/*/bayes_diagnostics*.csv`)
