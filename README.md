@@ -70,13 +70,13 @@ Age = Age-standardized; Sex = Female; Year = 1980–2023. Download the CSV, rena
 
 `bayes` is a hierarchical Bayesian damped local linear trend model (NumPyro NUTS, 4 chains
 x (1000 warmup + 2000 samples), seed 42, each country fitted on its last W = 20 years). It
-was proposed after the pre-registered analysis below. It was tuned only on the WHO
+was proposed after the pre-specified analysis below. It was tuned only on the WHO
 development origins 2004 and 2006 and frozen at the git tag `bayes-frozen` before any test
 run (`docs/bayes-dev-log.md`). The window W = 20 was chosen on the dev origins by the
-pre-registered rule (lowest MASE; W = 30 was within 5%, and cov95 tied). The margin over
+pre-specified rule (lowest MASE; W = 30 was within 5%, and cov95 tied). The margin over
 W = 30 was 0.4%, which is within Monte Carlo variation: across the W = 20 dev runs MASE
 ranged from 1.858 to 1.945 (see `docs/bayes-dev-log.md`). The test sets are WHO origins
-2008, 2010 and 2012, all GBD origins and all Eurostat origins. The pre-registered model
+2008, 2010 and 2012, all GBD origins and all Eurostat origins. The pre-specified model
 selection (`best` = ensemble, `second` = ETS in `outputs/who/selection.json`) is unchanged,
 and every non-bayes backtest row, T1, T2 and `best`/`second` reproduce the pre-bayes run
 exactly (`make check-reproduction`, tolerance 1e-9, 1e-6 for hybrid and MLP).
@@ -93,8 +93,10 @@ retrospective samples):
 | Brier score, retrospective GBCI check | 0.1122 | 0.1140 | no higher | yes |
 
 All three pass, so **`bayes` takes over as the main WHO model** (`main_model` = bayes).
-The ensemble remains the pre-registered selection and is reported as the `preregistered`
-sensitivity analysis. The MASE and coverage margins are large. The Brier margin is small
+The ensemble remains the pre-specified selection and is reported as the `preregistered`
+sensitivity analysis. (Output file names keep the label `preregistered`; the paper calls these
+choices pre-specified: they were committed to this repository before the results they govern
+were computed, not registered on a public registry.) The MASE and coverage margins are large. The Brier margin is small
 (0.0018), and its bootstrap intervals overlap almost completely (below). Neither model's
 Brier score beats the trivial forecast that never predicts "on track": bayes's 0.1122 and
 the ensemble's 0.1140 are both above that forecast's 17/156 = 0.109 (T9 below).
@@ -208,7 +210,7 @@ the chains look alike. The on-track calls changed for 1 country with the long ch
 (Israel 2030, p of about 0.5, above). The worst parameter R-hat values are in countries'
 noise scales (`sigma_slope`, `sigma_level`) and the hierarchical scales.
 
-**T1b: accuracy against the pre-registered models (WHO).** Test origins only
+**T1b: accuracy against the pre-specified models (WHO).** Test origins only
 (`tables/T1b_scores_test.csv`: h = 10, the 163 cells of the takeover comparison). This
 test-origins-only table was **added after the first official run**, so that the
 confirmatory comparison does not mix in the dev origins; its numbers are those the
@@ -265,8 +267,8 @@ This is a different baseline from the other models' (`T3_assessment_main.csv`,
 | Analysis | On track 2030 | On track 2040 | Same call 2030 / 2040 | Kappa 2030 / 2040 |
 |---|---|---|---|---|
 | main (bayes) | 6 | 4 | – | – |
-| pre-registered selection (ensemble) | 5 | 2 | 98% / 94% | 0.90 / 0.30 |
-| pre-registered second-best (ETS) | 7 | 7 | 98% / 92% | 0.91 / 0.50 |
+| pre-specified selection (ensemble) | 5 | 2 | 98% / 94% | 0.90 / 0.30 |
+| pre-specified second-best (ETS) | 7 | 7 | 98% / 92% | 0.91 / 0.50 |
 | bayes fit on pre-2020 data only (`pre2020`) | 1 | 1 | 92% / 95% | 0.27 / 0.38 |
 | bayes, 2020–21 interpolated (`covid_interp`) | 4 | 3 | 97% / 98% | 0.78 / 0.85 |
 | bayes, no gap filling (`nofill`, 48 shared countries) | 4 | 2 | 100% / 100% | 1.00 / 1.00 |
@@ -313,7 +315,7 @@ converges for all 62 countries. The WHO-side fit (the main projection fit) conve
 only 2, and none of the 4 WHO on-track countries is among them. The three-model table is
 under "Cross-dataset validation" below.
 
-### Pre-registered analysis
+### Pre-specified analysis
 
 **WHO data.** In the backtest (62 countries, origins 2004–2012, 278 country-origin pairs
 per model; 274 of them have an observed, non-imputed value at h = 10), mean MASE at
@@ -343,7 +345,7 @@ ETS and the ensemble. In a supplementary 15-year backtest on the 37 countries wi
 least 50 years of data, the ensemble's 95% coverage at h = 15 was 94.4% (MASE 5.28,
 `T5_long_h.csv`).
 
-Projecting with the ensemble, the pre-registered selection, 5 of 62 countries have an
+Projecting with the ensemble, the pre-specified selection, 5 of 62 countries have an
 on-track probability of at least 0.5 for 2030 (Armenia, Switzerland, Georgia, Israel,
 Kazakhstan) and 2 for 2040 (Switzerland, Kazakhstan); the median 2040 probability is 0.11.
 Since the takeover, this is the `preregistered` sensitivity analysis
@@ -448,8 +450,8 @@ between GBD and Eurostat (0.65, 8 models), and not at all between WHO and Eurost
 (-0.23, 8 models; horizons 10 vs 3, and all Eurostat test windows fall in 2019–2023, the
 COVID period). All three are underpowered.
 
-T7 (`T7_who_vs_gbd.json`, F7) is the pre-registered comparison. It compares WHO's
-pre-registered selection (the ensemble, `T3_assessment_preregistered.csv` since the
+T7 (`T7_who_vs_gbd.json`, F7) is the pre-specified comparison. It compares WHO's
+pre-specified selection (the ensemble, `T3_assessment_preregistered.csv` since the
 takeover) with GBD's main assessment, whatever the takeover; the models are recorded in
 the file. On the 62 countries in both WHO and GBD, the 2040 on-track probabilities
 correlate weakly (Pearson r = 0.19). 60 of 62 countries (97%) get the same call, but only
@@ -466,11 +468,11 @@ source differs:
 
 | Model | r (2040 p) | On track WHO / GBD | Kappa | Median 2040 rate / baseline, WHO / GBD |
 |---|---|---|---|---|
-| ensemble (WHO's pre-registered choice) | 0.44 | 2 / 1 | -0.02 | 0.87 / 0.91 |
+| ensemble (WHO's pre-specified choice) | 0.44 | 2 / 1 | -0.02 | 0.87 / 0.91 |
 | LightGBM without ID (GBD's choice) | 0.31 | 0 / 0 | 1.00 | 0.89 / 0.88 |
 | bayes (WHO's main model after the takeover) | 0.69 | 4 / 0 | 0.00 | 0.76 / 0.84 |
 
-T7b fits the pre-registered choices of both datasets, then the new WHO main model (bayes),
+T7b fits the pre-specified choices of both datasets, then the new WHO main model (bayes),
 and writes `T7b_assess_<model>_<dataset>.csv` for each. Files left over from earlier runs
 are removed. The WHO-side bayes fit is the main projection fit, which misses the
 convergence target (max R-hat 1.137; 2 of 62 countries pass the per-country flag). The
@@ -573,7 +575,7 @@ the last digits across operating systems and CPUs. Outputs go to `outputs/<datas
 | `backtest` | `backtest_h10.csv` (all models; `backtest_h3.csv` for eurostat), `backtest_h15.csv` (long-horizon supplement, who only), `retro_probs.csv` (h >= 10) |
 | `evaluate` | `tables/scores_by_h.csv` (every horizon), `tables/T1_scores.csv` (MAE, RMSE, sMAPE, MASE, 80/95% coverage at h = 1, 5, 10; eurostat h = 1, 2, 3), `tables/T2_dm.csv` (country-level Diebold–Mariano-type tests against the selected model and drift, with Holm-adjusted p), `tables/T4_hybrid.csv`, `tables/T5_long_h.csv`, `selection.json`; for h >= 10, the retrospective GBCI check `tables/T9_retro_scores.csv`, `tables/T9b_retro_calibration.csv` (and `retro_probs.csv` is rewritten) |
 | `project` | `tables/T3_assessment_{main,second_best,pre2020,covid_interp,nofill}.csv`, `tables/T3b_sensitivity_agreement.csv`, `tables/T8_required_decline.csv`, `projection_main.csv` |
-| bayes (when in the model set) | backtest: `bayes_diagnostics.csv`; evaluate: `tables/T1b_scores_with_bayes.csv` (all origins, dev + test), `tables/T2b_dm_bayes.csv` (all origins), and for who `tables/T1b_scores_test.csv` (test origins, takeover cells), `tables/T1b_takeover_by_origin_subset.csv` and the `takeover` block in `selection.json`; project: `tables/T3_assessment_{bayes,preregistered}.csv` (bayes tables carry `max_rhat` and `bayes_converged` per country), after a takeover also the pre-registered model's `tables/T3_preregistered_{pre2020,covid_interp,nofill}.csv` and `tables/T3b_preregistered_agreement.csv`, `tables/T3_bayes_seed_sensitivity.csv` and `_counts.csv` (when bayes is the main model), `bayes_diagnostics_project.csv`; `make longchain DATASET=who` (post-freeze, not part of `all`): `tables/T3_bayes_longchain.csv`, `_counts.csv`, `tables/T3_bayes_derived_rhat.csv`, and rows `longchain` in `bayes_diagnostics_project.csv` |
+| bayes (when in the model set) | backtest: `bayes_diagnostics.csv`; evaluate: `tables/T1b_scores_with_bayes.csv` (all origins, dev + test), `tables/T2b_dm_bayes.csv` (all origins), and for who `tables/T1b_scores_test.csv` (test origins, takeover cells), `tables/T1b_takeover_by_origin_subset.csv` and the `takeover` block in `selection.json`; project: `tables/T3_assessment_{bayes,preregistered}.csv` (bayes tables carry `max_rhat` and `bayes_converged` per country), after a takeover also the pre-specified model's `tables/T3_preregistered_{pre2020,covid_interp,nofill}.csv` and `tables/T3b_preregistered_agreement.csv`, `tables/T3_bayes_seed_sensitivity.csv` and `_counts.csv` (when bayes is the main model), `bayes_diagnostics_project.csv`; `make longchain DATASET=who` (post-freeze, not part of `all`): `tables/T3_bayes_longchain.csv`, `_counts.csv`, `tables/T3_bayes_derived_rhat.csv`, and rows `longchain` in `bayes_diagnostics_project.csv` |
 | `report` | `figures/F1`–`F6` (trajectories, MASE by horizon, coverage, on-track probability by region, fan charts, sensitivity), `F8_required_vs_recent.png` (required against recent decline) and `F9_retro_calibration.png` (retrospective check calibration); figures whose inputs are missing are skipped |
 | `crossdataset` | `outputs/cross/`: `T6_ranks.csv`, `T6b_rank_agreement.csv`, `T7_who_vs_gbd.json`, `F7_who_vs_gbd_p.png`, `T7b_same_model.csv`, `T7b_assess_<model>_<dataset>.csv`, `bayes_diagnostics_cross.csv` |
 | every stage | `manifest.json` (git commit, snapshot sha256, Python and package versions; per stage the finish time, commit, `wall_s` and, when bayes was fitted, `bayes_freeze`; for `longchain` also its settings, fit times and `main_refit_identical`) |
@@ -632,7 +634,7 @@ the main WHO model is `bayes` (`main_model` in `selection.json`). Its on-track p
 is computed from posterior draws rather than a Gaussian approximation: per draw, the 2020
 baseline is the smoothed latent level μ[c, 2020] of the same fit, and the probability is
 the share of draws whose 2030 or 2040 log rate is at or below the target. The
-pre-registered selection (the ensemble) is kept as the `preregistered` sensitivity
+pre-specified selection (the ensemble) is kept as the `preregistered` sensitivity
 analysis.
 
 ## Repository map

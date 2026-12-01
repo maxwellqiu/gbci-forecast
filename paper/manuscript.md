@@ -2,7 +2,7 @@
 title: "Probabilistic forecasts of national progress towards the WHO Global Breast Cancer Initiative mortality target: a hierarchical Bayesian model with backtested validation"
 short-title: "Forecasting progress towards the GBCI mortality target"
 author: "Wenyang Qiu"
-status: "DRAFT for PLOS ONE. Pre-registered analysis plus the proposed Bayesian model (takeover passed on WHO)."
+status: "DRAFT for PLOS ONE. Pre-specified analysis plus the proposed Bayesian model (takeover passed on WHO)."
 bibliography: references.bib
 csl: plos.csl
 ---
@@ -99,7 +99,7 @@ series that may differ [@monteromanso2021]. Interval forecasts need the same scr
 point forecasts, because a probability of meeting a target is only as reliable as the
 predictive distribution behind it.
 
-The study had two stages. In the first, pre-registered stage we asked which forecasting
+The study had two stages. In the first, pre-specified stage we asked which forecasting
 method is most accurate and best calibrated for national female breast-cancer mortality,
 judged by a calendar-aligned rolling-origin backtest. We compared nine methods, from a
 linear trend to global machine learning models, and selected one with a rule fixed before
@@ -112,11 +112,11 @@ The first stage showed two weaknesses of the available methods for this purpose.
 on-track probabilities rested on a Gaussian approximation built from interval widths, with
 the 2020 baseline treated as known; and a global model trained on many countries pulled
 the projections of countries with falling rates towards those with rising rates. In the
-second stage, after the pre-registered analysis was complete, we therefore proposed a
+second stage, after the pre-specified analysis was complete, we therefore proposed a
 hierarchical Bayesian trend model designed for the target assessment. It was tuned on two
-early forecast origins only, frozen, and then compared with the pre-registered selection on
+early forecast origins only, frozen, and then compared with the pre-specified selection on
 later origins under a rule, fixed before that comparison, that decided whether it would
-replace the pre-registered selection as the main model. We also added a retrospective
+replace the pre-specified selection as the main model. We also added a retrospective
 check, applied to every model, of whether on-track probabilities made in the past matched
 what happened ten years later.
 
@@ -165,7 +165,7 @@ the code commit, checksums and package versions (`manifest.json`).
 **Ethics statement.** The study used only publicly available, aggregated national
 statistics with no individual-level data, so ethics approval and consent were not required.
 
-## Pre-registered forecasting models
+## Pre-specified forecasting models
 
 All models were fitted to the natural logarithm of the rate; forecasts and intervals were
 transformed back to the rate scale for scoring. Nine candidates were compared:
@@ -237,7 +237,11 @@ may be anti-conservative.
 
 ## Model selection rule
 
-The rule was fixed in the code repository (commit 0ef95d5) before any projection was run:
+The rule was fixed in the code repository (commit 0ef95d5) before any projection was run.
+We use "pre-specified" for decisions recorded in this way: the analysis plan, this rule and
+the takeover rule for the proposed model were committed to version control before the
+results they govern were computed, and the full commit history is public with the
+repository. The plan was not registered on a public registry. The rule:
 
 1. Take the lowest mean MASE at h = 10 (h = 3 for Eurostat).
 2. Among candidates within 5% of that MASE, select the one whose 95% interval coverage is
@@ -247,9 +251,9 @@ The rule was fixed in the code repository (commit 0ef95d5) before any projection
 
 ## Proposed model
 
-The proposed model (`bayes`) was added after the pre-registered analysis above had been
+The proposed model (`bayes`) was added after the pre-specified analysis above had been
 completed and its results seen. It is not a selection candidate, it is not part of the
-ensemble, and the pre-registered selection was left unchanged. Its purpose is to address
+ensemble, and the pre-specified selection was left unchanged. Its purpose is to address
 the two weaknesses described in the Introduction: it shares information between countries
 only partially, through long-run slopes pooled within regions (and regions towards a global
 mean) and through noise-scale distributions common to all countries, and it gives on-track probabilities directly from posterior draws,
@@ -318,7 +322,7 @@ as the main model only if all three of the following held, on exactly the same c
 both models: (1) mean MASE at h = 10 no higher than 1.05 times the ensemble's; (2) 95%
 interval coverage at h = 10 no further from 0.95 than the ensemble's; (3) a Brier score in
 the retrospective check (below) no higher than the ensemble's. The takeover was judged on
-WHO only. On GBD the pre-registered selection remained the main model, and the proposed
+WHO only. On GBD the pre-specified selection remained the main model, and the proposed
 model was reported as an external validation.
 
 ## GBCI target assessment
@@ -328,7 +332,7 @@ With 2020 as the baseline, a country is on track if its rate in year *t* is at o
 baseline × 0.975^(t − 2020): 77.6% of baseline in 2030 and 60.3% in 2040. A country was
 called on track if its probability of being on track was at least 0.5.
 
-*Pre-registered models.* The baseline is the model's 2020 point forecast from each
+*Pre-specified models.* The baseline is the model's 2020 point forecast from each
 country's data up to 2019. We use it instead of the observed 2020 value because a single
 year is noisy and may be affected by COVID-19. The model was then fitted on all available
 data and each country was projected from its last observed year to 2040 (up to 22 years
@@ -344,13 +348,13 @@ uncertainty of the baseline is carried into the probability. For countries whose
 in 2018 or 2019, $\mu_{c,2020}$ is itself a forecast. This baseline differs from that of the
 other models: for countries with data for 2020–21 it is informed by those years.
 
-**Sensitivity analyses** (no re-selection): (a) the pre-registered selection (the
-ensemble); (b) the pre-registered second-best model; (c) `pre2020`, fitting and projecting
+**Sensitivity analyses** (no re-selection): (a) the pre-specified selection (the
+ensemble); (b) the pre-specified second-best model; (c) `pre2020`, fitting and projecting
 from data up to 2019 only (for the proposed model the baseline is then that fit's forecast
 of the 2020 level); (d) `covid_interp`, replacing 2020 and 2021 by log-linear interpolation
 between observed 2019 and 2022 values; (e) `nofill`, reloading the data without gap filling
 (49 countries qualify). Analyses (c)–(e) used the main model; they were also run with the
-pre-registered selection, exactly as in the pre-registered analysis, and compared with its
+pre-specified selection, exactly as in the pre-specified analysis, and compared with its
 own main assessment. Agreement with the main
 analysis is reported as the share of countries with the same call, Cohen's kappa
 [@cohen1960] and the Pearson correlation of probabilities. The main fit of the proposed
@@ -398,7 +402,7 @@ a percentage. This was done for WHO (main model) and GBD (main GBD model).
 
 Model ranks by MASE (at each dataset's selection horizon; ties averaged) were compared
 between datasets with Spearman's rho. For the 62 countries in both WHO and GBD, the 2040
-on-track probabilities from each dataset's pre-registered selected model were compared
+on-track probabilities from each dataset's pre-specified selected model were compared
 with Pearson's r, Cohen's kappa and the share of identical calls. This comparison was
 specified before the proposed model and was not changed by the takeover.
 
@@ -420,13 +424,13 @@ and publish the v1.0-preprint archive before submission]. Without the proposed m
 WHO pipeline runs in about 70 seconds on a laptop CPU; one fit of the proposed model to all
 WHO data took about 190 seconds. The pipeline refuses to run the proposed model if its
 frozen files differ from the `bayes-frozen` tag, and every non-Bayesian backtest result and
-the pre-registered selection were checked to reproduce the run made before the proposed
+the pre-specified selection were checked to reproduce the run made before the proposed
 model was added. Without git metadata (for example, in the archived release) the frozen
 files are checked against SHA-256 hashes recorded from the tag. [who/manifest]
 
 # Results
 
-## Forecast accuracy of the pre-registered models (WHO)
+## Forecast accuracy of the pre-specified models (WHO)
 
 Table 1 shows accuracy by horizon. At h = 10 ETS had the lowest MASE (2.62), followed by
 the ensemble (2.74), ARIMA (2.83), the random walk (3.14), the MLP (3.17), LightGBM
@@ -437,7 +441,7 @@ Interval coverage separated the leading models more clearly than accuracy did: a
 the ensemble's 95% intervals covered 98.2% of outcomes, against 82.1% for ETS and 84.7%
 for ARIMA (Figs 2 and 3). [who/T1, who/T4]
 
-**Table 1. MASE and 95% interval coverage of the pre-registered models, WHO backtest, all
+**Table 1. MASE and 95% interval coverage of the pre-specified models, WHO backtest, all
 origins (62 countries; 274 cells at h = 10).**
 
 | Model | MASE h=1 | MASE h=5 | MASE h=10 | Cov95 h=1 | Cov95 h=5 | Cov95 h=10 |
@@ -453,7 +457,7 @@ origins (62 countries; 274 cells at h = 10).**
 | Linear trend | 4.43 | 5.91 | 7.97 | 0.63 | 0.48 | 0.35 |
 | *Hybrid (not a candidate)* | | | 2.63 | – | – | – |
 
-**Fig 2. MASE by forecast horizon, WHO backtest, pre-registered models.**
+**Fig 2. MASE by forecast horizon, WHO backtest, pre-specified models.**
 <!-- outputs/who/figures/F2_mase_by_h.png -->
 
 **Fig 3. Empirical coverage of the 80% and 95% intervals by horizon, WHO backtest.** The
@@ -532,7 +536,7 @@ reports the cells the takeover rule had already compared.
 the ensemble's 2.479 (limit 1.05 × 2.479); 95% coverage 0.945 (distance 0.005 from 0.95)
 against 0.975 (distance 0.025); and a retrospective Brier score of 0.1122 against 0.1140
 (156 samples). The proposed model therefore became the main WHO model. The ensemble
-remains the pre-registered selection and is reported as a sensitivity analysis. The MASE
+remains the pre-specified selection and is reported as a sensitivity analysis. The MASE
 and coverage margins were large; the Brier margin was 0.0018, with almost completely
 overlapping bootstrap intervals (next section). [who/selection.json]
 
@@ -638,7 +642,7 @@ The median probability was 0.11 for 2030 and 0.06 for 2040. The median projected
 0.87 times the 2020 baseline in 2030 (interquartile range 0.83–0.99), against a target of
 0.776, and 0.76 in 2040 (0.70–0.97), against 0.603. Median 2040 probabilities were 0.06 in
 high-income and 0.01 in upper-middle-income countries (Figs 5 and 6). With the
-pre-registered ensemble, 5 countries were on track for 2030 (Kazakhstan 0.87, Switzerland
+pre-specified ensemble, 5 countries were on track for 2030 (Kazakhstan 0.87, Switzerland
 0.76, Georgia 0.59, Israel 0.59, Armenia 0.54) and 2 for 2040 (Kazakhstan 0.79,
 Switzerland 0.60), with median probabilities of 0.17 and 0.11. Its median projected 2030 rate
 was 0.91 times its 2020 baseline (interquartile range 0.85–1.00), and its median 2040
@@ -658,8 +662,8 @@ on-track probability.**
 | Analysis | On track 2030 | On track 2040 | Same call 2030 / 2040 | Kappa 2030 / 2040 |
 |---|---|---|---|---|
 | Main (proposed model) | 6 | 4 | – | – |
-| Pre-registered selection (ensemble) | 5 | 2 | 98% / 94% | 0.90 / 0.30 |
-| Pre-registered second-best (ETS) | 7 | 7 | 98% / 92% | 0.91 / 0.50 |
+| Pre-specified selection (ensemble) | 5 | 2 | 98% / 94% | 0.90 / 0.30 |
+| Pre-specified second-best (ETS) | 7 | 7 | 98% / 92% | 0.91 / 0.50 |
 | Data up to 2019 only | 1 | 1 | 92% / 95% | 0.27 / 0.38 |
 | 2020–21 interpolated | 4 | 3 | 97% / 98% | 0.78 / 0.85 |
 | No gap filling (48 shared countries) | 4 | 2 | 100% / 100% | 1.00 / 1.00 |
@@ -675,13 +679,13 @@ The country-level results of every sensitivity analysis are in S4 Table.
 [who/T3b, who/T3_assessment_pre2020]
 
 **Fig 7. Sensitivity of the 2040 on-track probabilities.** Main model against the
-pre-registered second-best model, data up to 2019, 2020–21 interpolated and no gap
+pre-specified second-best model, data up to 2019, 2020–21 interpolated and no gap
 filling. Grey lines mark the 0.5 threshold.
 <!-- outputs/who/figures/F6_sensitivity.png -->
 
-**Sensitivity of the pre-registered selection.** The same sensitivity analyses applied to
-the pre-registered ensemble, compared with the ensemble's own main assessment, gave the
-results of the pre-registered analysis (Table 8). With data up to 2019 only, no country was
+**Sensitivity of the pre-specified selection.** The same sensitivity analyses applied to
+the pre-specified ensemble, compared with the ensemble's own main assessment, gave the
+results of the pre-specified analysis (Table 8). With data up to 2019 only, no country was
 on track in either year, so every on-track call of the ensemble depends on data from 2020
 onwards. With ETS, Belgium and Denmark joined in 2030, and Armenia, Belgium, Denmark, Israel
 and Latvia in 2040. Interpolating 2020–21 removed only Georgia in 2030. Without gap
@@ -691,11 +695,11 @@ run made before the proposed model was added.
 who/T3_preregistered_covid_interp, who/T3_preregistered_nofill]
 
 **Table 8. Number of countries on track and agreement with the ensemble's main assessment,
-WHO, pre-registered selection.**
+WHO, pre-specified selection.**
 
 | Analysis | On track 2030 | On track 2040 | Same call 2030 / 2040 | Kappa 2030 / 2040 |
 |---|---|---|---|---|
-| Pre-registered selection (ensemble) | 5 | 2 | – | – |
+| Pre-specified selection (ensemble) | 5 | 2 | – | – |
 | Second-best model (ETS) | 7 | 7 | 97% / 92% | 0.82 / 0.42 |
 | Data up to 2019 only | 0 | 0 | 92% / 97% | 0.00 / 0.00 |
 | 2020–21 interpolated | 4 | 2 | 98% / 100% | 0.88 / 1.00 |
@@ -750,7 +754,7 @@ model's 2040 target. Countries grouped by region.
 
 ## Validation on GBD and Eurostat
 
-**GBD.** On 201 countries and territories the three leading pre-registered models were
+**GBD.** On 201 countries and territories the three leading pre-specified models were
 within 1% of each other at h = 10: LightGBM with identifier (MASE 8.14), the ensemble
 (8.18) and LightGBM without identifier (8.21). These were followed by ETS (8.43), the MLP
 (8.91), drift (8.92), ARIMA (9.30), the random walk (10.55) and the linear trend (12.48);
@@ -788,13 +792,13 @@ at all between WHO and Eurostat (ρ = −0.23, 8 models; all Eurostat test windo
 2019–2023). With 8–9 models these correlations are imprecise. [cross/T6, cross/T6b]
 
 For the 62 countries in both WHO and GBD, the 2040 on-track probabilities from each
-dataset's pre-registered selected model (WHO: ensemble; GBD: LightGBM without identifier)
+dataset's pre-specified selected model (WHO: ensemble; GBD: LightGBM without identifier)
 correlated weakly (r = 0.19). Sixty of the 62 countries received the same call. However,
 Switzerland and Kazakhstan, the two WHO on-track countries, were off track with GBD, and
 GBD had no on-track country, so kappa was 0 (Fig 9). [cross/T7]
 
 **Fig 9. WHO against GBD 2040 on-track probability for the 62 shared countries, each
-dataset's pre-registered selected model.**
+dataset's pre-specified selected model.**
 <!-- outputs/cross/F7_who_vs_gbd_p.png -->
 
 **Post hoc, same model on both datasets.** Holding the model fixed raised the correlation
@@ -826,13 +830,13 @@ countries).**
 
 In a rolling-origin backtest on 62 countries, a linear trend in the log rate, the method
 behind several earlier projections including our own, was the least accurate of nine
-pre-registered methods at every horizon, and its 95% intervals covered only about a third
-of outcomes ten years ahead. The leading pre-registered methods (ETS, the equal-weight
+pre-specified methods at every horizon, and its 95% intervals covered only about a third
+of outcomes ten years ahead. The leading pre-specified methods (ETS, the equal-weight
 ensemble, ARIMA and the SARIMA+LSTM hybrid) could not be separated on accuracy; the
 ensemble was selected for the calibration of its intervals.
 
 The hierarchical Bayesian model proposed after that analysis had a lower MASE than every
-pre-registered model on the held-out WHO origins, with 95% coverage close to nominal, and
+pre-specified model on the held-out WHO origins, with 95% coverage close to nominal, and
 it met the pre-specified takeover rule. The takeover rests on narrow ground. The Brier
 margin was 0.0018 with overlapping intervals, the coverage criterion failed when the 2008
 origin was left out or when 2010 was used alone, and the fit at the 2012 origin did not
@@ -855,7 +859,7 @@ With the proposed model, few countries are on the GBCI path: 6 of 62 for 2030 an
 median decline of the last decade. This aggregate conclusion held in every sensitivity
 analysis and in the GBD validation. The identity of the on-track countries did not. The
 calls changed with the model, almost disappeared when data from 2020 onwards were
-excluded (with the pre-registered ensemble, they disappeared entirely), depended on gap filling for two countries, and differed between WHO and GBD
+excluded (with the pre-specified ensemble, they disappeared entirely), depended on gap filling for two countries, and differed between WHO and GBD
 data even when the model was held fixed. Except for Kazakhstan, every on-track
 probability was within 0.15 of the 0.5 threshold, and none of the on-track countries met
 the per-country convergence flag in the main fit.
@@ -874,7 +878,7 @@ produced intervals that were much too narrow.
 
 ## Pooling and the choice of model
 
-On GBD data the pre-registered selection was a LightGBM trained across all 201 countries.
+On GBD data the pre-specified selection was a LightGBM trained across all 201 countries.
 Trained on the full set, it projected the 62 WHO countries to roughly flat rates; trained
 on those 62 alone, it projected declines similar to the ensemble's. Global models learn a
 shared pattern of change, so their projections for countries with falling rates are
@@ -894,7 +898,7 @@ none of the on-track countries met the per-country flag (Table 6). A reader shou
 therefore ask which conclusions depend on a well-explored posterior. We separate three.
 
 The aggregate conclusion, that most countries are off track, does not depend on the
-proposed model. The pre-registered ensemble gave 5 countries on track for 2030 and 2 for
+proposed model. The pre-specified ensemble gave 5 countries on track for 2030 and 2 for
 2040, ETS gave 7 and 7, and the required-decline comparison uses the model only through the
 2020 baseline (Table 8, Fig 8). The baseline level $\mu_{c,2020}$ had R-hat above 1.01 for 2
 countries in the main fit (at most 1.024) and for none with longer chains.
@@ -919,7 +923,7 @@ The takeover decision is the most exposed. The fit at the 2012 test origin did n
 converge (effective sample size 2), and its point forecasts entered the comparison.
 Leaving that origin out did not change the decision, but leaving out 2008 did (Table 4),
 so the choice of main model rests on narrow ground for reasons that include, but are not
-limited to, convergence. For this reason we report the pre-registered ensemble alongside
+limited to, convergence. For this reason we report the pre-specified ensemble alongside
 the proposed model throughout, and the conclusions above that matter for GBCI monitoring
 hold with either.
 
@@ -947,8 +951,8 @@ standard population: WHO has announced a revised standard for 2026–2050 [@who2
 and rates on that standard are not comparable with ours, although the target is a relative
 decline within each country rather than a level.
 
-Second, the proposed model was proposed after the pre-registered analysis, and its design
-was informed by that analysis. When it was designed, the pre-registered backtest results
+Second, the proposed model was proposed after the pre-specified analysis, and its design
+was informed by that analysis. When it was designed, the pre-specified backtest results
 of the other models, including those on the later test origins, were already known. The
 model itself was tuned only on the 2004 and 2006 origins and was not fitted to a test
 origin before the freeze, and the takeover rule was fixed before the test run. The test
@@ -975,7 +979,7 @@ here, because the predictions include independent observation noise that makes c
 look alike, so we did not use them as evidence of convergence.
 
 Fifth, the Gaussian approximation and the fixed baseline now apply only to the
-pre-registered models, including the ensemble sensitivity analysis and the main GBD model.
+pre-specified models, including the ensemble sensitivity analysis and the main GBD model.
 For these, the on-track probabilities assume a Gaussian predictive distribution on the log
 scale whose width is taken from the 95% interval (for the ensemble, the bounds are
 averages of its members' bounds, not quantiles of a combined distribution), and the 2020
@@ -1000,7 +1004,7 @@ proposed model against the ensemble pools the development and test origins.
 
 Ninth, gap filling created two of the six 2030 on-track countries, and every on-track
 call except Denmark's depended on data from 2020 onwards, a period affected by COVID-19;
-with the pre-registered ensemble, every on-track call did.
+with the pre-specified ensemble, every on-track call did.
 
 Finally, several analyses were added after results were seen and should be read as
 exploratory: the same-model comparison of WHO and GBD (Table 10), the takeover by origin
@@ -1026,7 +1030,7 @@ models.
 Most of the 62 countries with long WHO registration series are not on track for the GBCI
 target: the median annual decline they need from now is about twice the median decline of
 the past decade. A hierarchical Bayesian trend model proposed for
-this assessment had a lower 10-year MASE than every pre-registered method on the WHO test
+this assessment had a lower 10-year MASE than every pre-specified method on the WHO test
 origins and on GBD (not on Eurostat) and met a pre-specified rule to become the main model, but the decision depended
 on the test origins and some fits did not converge. No model forecast reliably which
 countries would meet the target, and the list of on-track countries changed with the
@@ -1078,9 +1082,9 @@ sample size and divergent transitions per parameter. (`outputs/*/bayes_diagnosti
 projected rate with 95% interval, probability and per-country convergence flag for 2030
 and 2040. (`outputs/who/tables/T3_assessment_main.csv`)
 
-**S4 Table. On-track probabilities by country, WHO, sensitivity analyses.** Pre-registered
+**S4 Table. On-track probabilities by country, WHO, sensitivity analyses.** Pre-specified
 selection, second-best model, data up to 2019, 2020–21 interpolated and no gap filling, with
-the main model and with the pre-registered selection.
+the main model and with the pre-specified selection.
 (`outputs/who/tables/T3_assessment_*.csv`, `T3_preregistered_*.csv`,
 `T3b_sensitivity_agreement.csv`, `T3b_preregistered_agreement.csv`)
 
