@@ -496,7 +496,9 @@ country in common. The probabilities agree better with the model fixed (r = 0.44
 ## Citation
 
 Archived at Zenodo, doi:[10.5281/zenodo.24658676](https://doi.org/10.5281/zenodo.24658676)
-(version v1.0-preprint). See
+(version v1.0-preprint). The Zenodo record holds this repository at tag v1.0-preprint and,
+as a second file, the `outputs/` folder of the run reported in the manuscript, without the
+three files that contain GBD input values (IHME terms). See
 `CITATION.cff`.
 
 ## Licence

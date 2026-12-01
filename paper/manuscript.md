@@ -1039,15 +1039,16 @@ single list of countries.
 
 # Data availability statement
 
-The code, tests, analysis outputs and the data snapshots used (WHO Mortality Database
-rates as published by Our World in Data, the World Bank country classification and
-Eurostat table `hlth_cd_asdr2`) are available at
-https://github.com/maxwellqiu/gbci-forecast and archived at Zenodo,
-doi:10.5281/zenodo.24658676. The WHO/Our World in
-Data and Eurostat data are publicly available. The GBD 2023 estimates are available from the
-IHME GBD Results Tool (https://vizhub.healthdata.org/gbd-results/) under IHME terms of use,
-which do not allow redistribution; the repository documents the exact query, and other
-researchers can obtain the data in the same way as the author.
+The code, tests and the data snapshots used (WHO Mortality Database rates as published by
+Our World in Data, the World Bank country classification and Eurostat table
+`hlth_cd_asdr2`) are available at https://github.com/maxwellqiu/gbci-forecast and archived
+at Zenodo, doi:10.5281/zenodo.24658676. The same Zenodo record holds the analysis outputs
+of the run reported here (all tables, figures and diagnostics), except three files that
+contain the GBD input series. The WHO/Our World in Data and Eurostat data are publicly
+available. The GBD 2023 estimates are available from the IHME GBD Results Tool
+(https://vizhub.healthdata.org/gbd-results/) under IHME terms of use, which do not allow
+redistribution; the repository documents the exact query, and other researchers can obtain
+the data in the same way as the author.
 
 # Funding
 
