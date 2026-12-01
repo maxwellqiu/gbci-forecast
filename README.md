@@ -605,7 +605,9 @@ The rule was fixed in advance in the repository (commit 89179f8, `src/gbci/evalu
 and `src/gbci/config.py`) before any projection was run, and is not tuned afterwards.
 (On 30 November 2026, before the repository was made public, its history was rewritten
 to remove local file paths from three documentation files; commit dates and code were
-not changed, and the commit hashes cited here refer to the rewritten history.) The rule:
+not changed, and the commit hashes cited here refer to the rewritten history. The comment
+in `src/gbci/config.py`, which is frozen at the `bayes-frozen` tag and so cannot be
+edited, still names commit 89179f8 by its earlier hash, 0ef95d5.) The rule:
 
 1. Run every candidate (`linear`, `naive`, `drift`, `ets`, `arima`, `lgbm_id`,
    `lgbm_noid`, `ensemble`, `mlp`) through the same rolling-origin backtest. A country
