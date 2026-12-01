@@ -288,7 +288,9 @@ def main() -> None:
     lines = [f"Manuscript.docx  abstract {words} words"]
     lines += write_figures(figs)
     pandoc(PAPER / "cover_letter.md", OUT / "Cover_Letter.docx")
-    lines.append("Cover_Letter.docx  <- paper/cover_letter.md (fill in the date first)")
+    undated = "[DATE]" in (PAPER / "cover_letter.md").read_text()
+    lines.append("Cover_Letter.docx  <- paper/cover_letter.md"
+                 + (" (fill in the date first)" if undated else ""))
     pandoc(ROOT / "docs/bayes-dev-log.md", OUT / "S1_File.docx")
     lines.append("S1_File.docx  <- docs/bayes-dev-log.md")
     lines += write_s_tables()

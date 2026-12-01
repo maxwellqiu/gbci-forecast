@@ -1066,8 +1066,6 @@ Methodology, Software, Validation, Visualization, Writing – original draft, Wr
 
 # Supporting information
 
-<!-- [CHECK: assemble the S files from the listed outputs before submission.] -->
-
 **S1 File. Development log of the proposed model.** Every development run on the WHO
 origins 2004 and 2006, with settings, scores and convergence diagnostics, and the frozen
 settings. (`docs/bayes-dev-log.md`)

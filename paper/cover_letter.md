@@ -3,7 +3,7 @@ Smith School of Business, Queen's University
 Kingston, ON, Canada
 maxwell.qiu@queensu.ca
 
-[DATE]
+30 November 2026
 
 The Editors
 PLOS ONE
