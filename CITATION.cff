@@ -4,7 +4,10 @@ title: "gbci-forecast: backtested forecasts of national breast-cancer mortality 
 authors:
   - family-names: Qiu
     given-names: Wenyang
+    affiliation: "Smith School of Business, Queen's University"
+    orcid: "https://orcid.org/0009-0002-5654-5862"
 version: v1.0-preprint
+date-released: 2026-11-30
 doi: 10.5281/zenodo.24658676
 license: MIT
 repository-code: "https://github.com/maxwellqiu/gbci-forecast"

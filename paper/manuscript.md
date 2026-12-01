@@ -419,8 +419,7 @@ Python 3.11 with pandas, statsforecast 2.1.1, mlforecast 1.1.0, LightGBM 4.7.0, 
 2.15.0, NumPyro 0.22.0 and JAX 0.10.2; random seed 42. The full pipeline, tests and pinned
 data snapshots (except the GBD file, which IHME terms do not allow us to redistribute) are
 available at https://github.com/maxwellqiu/gbci-forecast and archived at Zenodo,
-doi:10.5281/zenodo.24658676 [CHECK: DOI reserved, not yet published; make the repo public
-and publish the v1.0-preprint archive before submission]. Without the proposed model the
+doi:10.5281/zenodo.24658676. Without the proposed model the
 WHO pipeline runs in about 70 seconds on a laptop CPU; one fit of the proposed model to all
 WHO data took about 190 seconds. The pipeline refuses to run the proposed model if its
 frozen files differ from the `bayes-frozen` tag, and every non-Bayesian backtest result and
@@ -1044,7 +1043,7 @@ The code, tests, analysis outputs and the data snapshots used (WHO Mortality Dat
 rates as published by Our World in Data, the World Bank country classification and
 Eurostat table `hlth_cd_asdr2`) are available at
 https://github.com/maxwellqiu/gbci-forecast and archived at Zenodo,
-doi:10.5281/zenodo.24658676 [CHECK: DOI reserved, not yet published]. The WHO/Our World in
+doi:10.5281/zenodo.24658676. The WHO/Our World in
 Data and Eurostat data are publicly available. The GBD 2023 estimates are available from the
 IHME GBD Results Tool (https://vizhub.healthdata.org/gbd-results/) under IHME terms of use,
 which do not allow redistribution; the repository documents the exact query, and other

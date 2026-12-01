@@ -496,7 +496,7 @@ country in common. The probabilities agree better with the model fixed (r = 0.44
 ## Citation
 
 Archived at Zenodo, doi:[10.5281/zenodo.24658676](https://doi.org/10.5281/zenodo.24658676)
-(version v1.0-preprint; the DOI resolves once that version is published). See
+(version v1.0-preprint). See
 `CITATION.cff`.
 
 ## Licence
