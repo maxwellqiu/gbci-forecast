@@ -142,6 +142,7 @@ def add_line_and_page_numbers(docx: Path) -> None:
                               'w:footer="720" w:gutter="0"/>')
                 inner = re.sub(r"(<w:pgMar[^>]*/>)", r"\1" + SECT_EXTRA[1], inner, count=1)
                 xml = xml[:sect.start(1)] + inner + xml[sect.end(1):]
+                xml = keep_captions_with_tables(xml)
                 if "xmlns:r=" not in xml[:2000]:
                     sys.exit("document.xml lacks the r namespace")
                 data = xml.encode()
@@ -195,6 +196,71 @@ def write_s_tables() -> list[str]:
     return report
 
 
+PLOS_FONT = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>'
+# (style id, size in half-points, bold, left-aligned) for the styles pandoc uses
+PLOS_STYLES = {"Title": (36, True), "Heading1": (32, True), "Heading2": (28, True),
+               "Heading3": (24, True)}
+
+
+def plos_reference_doc(dst: Path) -> Path:
+    """Pandoc's default reference.docx restyled for PLOS ONE: Arial 12 pt, double-spaced
+    text, black bold left-aligned headings, single-spaced table cells."""
+    raw = subprocess.run(["pandoc", "--print-default-data-file", "reference.docx"],
+                         check=True, capture_output=True).stdout
+    tmp = dst.with_suffix(".raw")
+    tmp.write_bytes(raw)
+    with zipfile.ZipFile(tmp) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "word/styles.xml":
+                x = data.decode()
+                x = re.sub(r"(<w:rPrDefault>\s*<w:rPr>\s*)<w:rFonts[^>]*/>", r"\1" + PLOS_FONT, x)
+                x = re.sub(r"(<w:pPrDefault>\s*<w:pPr>\s*)<w:spacing[^>]*/>",
+                           r'\1<w:spacing w:after="0" w:line="480" w:lineRule="auto"/>', x)
+                for sid, (sz, bold) in PLOS_STYLES.items():
+                    m = re.search(rf'<w:style [^>]*w:styleId="{sid}".*?</w:style>', x, re.S)
+                    s = m.group(0)
+                    s = re.sub(r"<w:rFonts[^>]*/>|<w:color[^>]*/>|<w:jc [^>]*/>", "", s)
+                    s = re.sub(r'<w:sz w:val="\d+"\s*/>', f'<w:sz w:val="{sz}"/>', s)
+                    s = re.sub(r'<w:szCs w:val="\d+"\s*/>', f'<w:szCs w:val="{sz}"/>', s)
+                    if sid != "Title":  # the title keeps single spacing
+                        s = re.sub(r'(<w:spacing [^>]*?)w:line="\d+" w:lineRule="auto"', r"\1", s)
+                    if bold:
+                        s = s.replace("<w:rPr>", "<w:rPr><w:b/><w:bCs/>", 1)
+                    x = x[:m.start()] + s + x[m.end():]
+                # table cells (pandoc's Compact style): single-spaced Arial 10 pt
+                x = re.sub(r'(w:styleId="Compact".*?<w:spacing w:before="36" w:after="36")'
+                           r'(\s*/>\s*</w:pPr>)',
+                           r'\1 w:line="240" w:lineRule="auto"\2<w:rPr>' + PLOS_FONT +
+                           '<w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>',
+                           x, count=1, flags=re.S)
+                if 'w:line="240" w:lineRule="auto"' not in x or "accent1" in x.split(
+                        'w:styleId="Heading4"')[0].split('w:styleId="Heading1"')[1]:
+                    sys.exit("could not restyle the reference docx")
+                data = x.encode()
+            elif item.filename == "word/theme/theme1.xml":  # theme fonts -> Arial
+                data = re.sub(rb'<a:latin typeface="[^"]*"', b'<a:latin typeface="Arial"', data)
+            zout.writestr(item, data)
+    tmp.unlink()
+    return dst
+
+
+def keep_captions_with_tables(xml: str) -> str:
+    """Keep the paragraph before each table (its caption) on the same page as the table,
+    and let Word size the columns to their contents."""
+    for m in reversed(list(re.finditer(r"<w:tbl>", xml))):
+        start = max(xml.rfind("<w:p>", 0, m.start()), xml.rfind("<w:p ", 0, m.start()))
+        ppr = xml.find("<w:pPr>", start, m.start())
+        if ppr == -1:
+            sys.exit("table without a caption paragraph before it")
+        ppr += len("<w:pPr>")
+        style = re.match(r"<w:pStyle [^>]*/>", xml[ppr:])  # schema: pStyle comes first
+        if style:
+            ppr += style.end()
+        xml = xml[:ppr] + "<w:keepNext/><w:keepLines/>" + xml[ppr:]
+    return xml.replace('<w:tblLayout w:type="fixed" />', '<w:tblLayout w:type="autofit" />')
+
+
 def pandoc(src: Path, dst: Path, *extra: str) -> None:
     subprocess.run(["pandoc", str(src), "-o", str(dst), *extra], check=True, cwd=PAPER)
 
@@ -216,7 +282,8 @@ def main() -> None:
         src.write_text(clean)
         doc = OUT / "Manuscript.docx"
         pandoc(src, doc, "--citeproc", "--bibliography", str(PAPER / "references.bib"),
-               "--csl", str(PAPER / "plos.csl"))
+               "--csl", str(PAPER / "plos.csl"),
+               "--reference-doc", str(plos_reference_doc(Path(td) / "plos_ref.docx")))
     add_line_and_page_numbers(doc)
     lines = [f"Manuscript.docx  abstract {words} words"]
     lines += write_figures(figs)
