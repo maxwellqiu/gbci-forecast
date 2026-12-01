@@ -427,6 +427,14 @@ the pre-specified selection were checked to reproduce the run made before the pr
 model was added. Without git metadata (for example, in the archived release) the frozen
 files are checked against SHA-256 hashes recorded from the tag. [who/manifest]
 
+## Use of AI tools
+
+The author used Claude (Anthropic), a generative AI assistant, to help write and review the
+analysis code and tests and to draft and edit parts of the manuscript text. The author
+designed the study, specified the analysis and model-selection rules, checked the code,
+tests and outputs, verified every reported number against the archived outputs, and takes
+full responsibility for the content of the article.
+
 # Results
 
 ## Forecast accuracy of the pre-specified models (WHO)

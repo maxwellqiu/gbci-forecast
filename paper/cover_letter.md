@@ -3,7 +3,7 @@ Smith School of Business, Queen's University
 Kingston, ON, Canada
 maxwell.qiu@queensu.ca
 
-30 November 2026
+1 December 2026
 
 The Editors
 PLOS ONE
@@ -39,8 +39,7 @@ outputs and public data snapshots are available on GitHub and archived on Zenodo
 (doi:10.5281/zenodo.24658676); the GBD 2023 estimates used for validation cannot be
 redistributed under IHME terms, and the repository documents how to obtain them.
 
-This manuscript has not been published and is not under consideration elsewhere. [If a
-preprint is posted, state where.] The study used only publicly available, aggregated data
+This manuscript has not been published and is not under consideration elsewhere. The study used only publicly available, aggregated data
 and did not require ethics approval. I received no specific funding for this work and have
 no competing interests to declare.
 
