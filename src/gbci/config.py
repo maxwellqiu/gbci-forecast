@@ -1,7 +1,7 @@
 """Pipeline constants.
 
 The selection rule and its constants were fixed in advance in the repository (commit
-0ef95d5) before any projection was run; do not tune them after seeing results.
+89179f8) before any projection was run; do not tune them after seeing results.
 """
 import os
 from dataclasses import dataclass

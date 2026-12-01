@@ -3,7 +3,7 @@
 Which countries are on track to meet the WHO Global Breast Cancer Initiative (GBCI)
 target? This repository backtests a set of forecasting models on national female
 breast-cancer mortality, picks one model with a rule fixed in advance in the repository
-(commit 0ef95d5) before any projection was run, and uses it to estimate each country's
+(commit 89179f8) before any projection was run, and uses it to estimate each country's
 probability of reaching the target.
 
 ## Research question
@@ -518,7 +518,7 @@ the proposed model is frozen against the git tag `bayes-frozen` (see below).
     make longchain DATASET=who        # post-freeze long-chain sensitivity (not part of `all`)
     make check-reproduction           # old models vs the pre-bayes archive (needs outputs_pre_bayes/)
 
-Run times of the official run (commit b1476dc) on a laptop CPU (Apple M-series), from the
+Run times of the official run (commit 46a204d) on a laptop CPU (Apple M-series), from the
 `wall_s` of each stage in `outputs/<dataset>/manifest.json` and `outputs/cross/manifest.json`
 (fit times from the run log); `make all-datasets` plus `make longchain` took 1 h 53 min:
 
@@ -601,8 +601,11 @@ official outputs (the CLI prints a warning).
 
 ## How the model is chosen
 
-The rule was fixed in advance in the repository (commit 0ef95d5, `src/gbci/evaluate.py`
-and `src/gbci/config.py`) before any projection was run, and is not tuned afterwards:
+The rule was fixed in advance in the repository (commit 89179f8, `src/gbci/evaluate.py`
+and `src/gbci/config.py`) before any projection was run, and is not tuned afterwards.
+(On 30 November 2026, before the repository was made public, its history was rewritten
+to remove local file paths from three documentation files; commit dates and code were
+not changed, and the commit hashes cited here refer to the rewritten history.) The rule:
 
 1. Run every candidate (`linear`, `naive`, `drift`, `ets`, `arima`, `lgbm_id`,
    `lgbm_noid`, `ensemble`, `mlp`) through the same rolling-origin backtest. A country

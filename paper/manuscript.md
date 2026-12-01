@@ -237,7 +237,7 @@ may be anti-conservative.
 
 ## Model selection rule
 
-The rule was fixed in the code repository (commit 0ef95d5) before any projection was run.
+The rule was fixed in the code repository (commit 89179f8) before any projection was run.
 We use "pre-specified" for decisions recorded in this way: the analysis plan, this rule and
 the takeover rule for the proposed model were committed to version control before the
 results they govern were computed, and the full commit history is public with the
@@ -313,7 +313,7 @@ prior on $\phi$, the parametrisation, run length and sampler settings until both
 convergence target. The structure was not changed. The only prior that changed from its
 initial value was the scale of the slope-noise hyperprior (from 0.5 to 0.25). Every
 development run is recorded in S1 File. The code, the settings and the takeover rule below
-were then committed and tagged `bayes-frozen` (commit c141781) before any fit on a test
+were then committed and tagged `bayes-frozen` (commit 1e390e5) before any fit on a test
 origin, a GBD series or a Eurostat series. The test sets were the WHO origins 2008, 2010
 and 2012, all GBD origins and all Eurostat origins.
 
