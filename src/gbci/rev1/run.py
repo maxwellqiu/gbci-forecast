@@ -88,9 +88,47 @@ def project(window: int) -> None:
           f"on track {on}", flush=True)
 
 
+def window(w: int) -> None:
+    """Plan §3: drift/ETS/ARIMA on the last ``w`` years, ensemble-W, retro probabilities.
+    Also refits ETS on the full history as a check against the archived backtest."""
+    import numpy as np
+
+    from gbci.backtest import run_backtest
+    from gbci.config import ORIGINS
+    from gbci.models import stats
+    from gbci.retro import retro_probs_gaussian, retro_samples
+    from gbci.rev1.window import ensemble_w, windowed
+
+    long_df, imp, _ = _inputs()
+    t0 = time.perf_counter()
+    fcs = {f"{n}_w{w}": windowed(getattr(stats, f"forecast_{n}"), w, n)
+           for n in ("drift", "ets", "arima")}
+    fcs["ets_check"] = windowed(stats.forecast_ets, None, "ets_check")
+    bt = run_backtest(long_df, fcs, ORIGINS, PROFILES["who"].horizon, MIN_TRAIN, imp)
+    arch = pd.read_csv(SRC / "backtest_h10.csv", dtype={"unique_id": str})
+    key = ["unique_id", "origin", "ds"]
+    chk = bt[bt.model == "ets_check"].merge(arch[arch.model == "ets"], on=key, suffixes=("", "_a"))
+    same = bool(len(chk) == (arch.model == "ets").sum() and
+                np.allclose(chk.y_hat, chk.y_hat_a) and np.allclose(chk.lo95, chk.lo95_a))
+    print(f"[rev1 window W{w}] ETS full-history refit matches archive: {same}", flush=True)
+    if not same:
+        raise SystemExit("ETS refit does not reproduce the archived backtest")
+    bt = pd.concat([bt[bt.model != "ets_check"], arch[arch.model == "lgbm_id"]],
+                   ignore_index=True)
+    bt = ensemble_w(bt, w)
+    bt = bt[bt.model != "lgbm_id"].reset_index(drop=True)
+    samples = retro_samples(long_df, imp, bt[["unique_id", "origin"]].drop_duplicates(),
+                            horizon=10)
+    probs = retro_probs_gaussian(bt, samples)
+    meta = dict(window=w, commit=_commit(), wall_s=round(time.perf_counter() - t0, 1),
+                ets_check_matches_archive=same, models=sorted(bt.model.unique()))
+    _save(OUT / f"W{w}", "window", meta, backtest=bt, retro_probs=probs)
+    print(f"[rev1 window W{w}] {len(bt)} rows, models {sorted(bt.model.unique())}", flush=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["backtest", "project"])
+    ap.add_argument("stage", choices=["backtest", "project", "window"])
     ap.add_argument("--window", type=int, required=True)
     ap.add_argument("--origin", type=int)
     a = ap.parse_args(argv)
@@ -98,6 +136,8 @@ def main(argv=None):
         if a.origin is None:
             ap.error("backtest needs --origin")
         backtest(a.window, a.origin)
+    elif a.stage == "window":
+        window(a.window)
     else:
         project(a.window)
 
