@@ -75,6 +75,12 @@ same conformal procedure) on each country's last 20 years at each origin. Report
 95%/80% coverage and retrospective Brier at the test origins next to `bayes` and the
 full-history versions.
 
+**Amendment (2026-12-20, before any C1 result was computed; agreed with the author).** The
+lgbm_id member's split-conformal intervals need at least 25 years per country (10
+calibration + 15 fitting), which no 20-year window has. Ensemble-20 is therefore the
+equal-weight mean of drift, ETS and ARIMA fitted on the last 20 years and lgbm_id on the
+full history (a global model that uses only 5 lags), taken from the archived backtest rows.
+
 **Reading, fixed now:** if the test-origin MASE of ETS-20 **or** ensemble-20 is ≤ that of
 `bayes` (converged ladder fits), the abstract and Discussion state that the accuracy gain
 comes mainly from the window length, not from hierarchical pooling. Otherwise they state
