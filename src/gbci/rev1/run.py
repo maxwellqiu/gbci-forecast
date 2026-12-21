@@ -177,9 +177,43 @@ def evaluate(w: int) -> None:
     print(out["takeover_bayes_ladder"].to_string())
 
 
+def data_quality(w: int) -> None:
+    """Plan §7: WHO GHE 2023 quality indicators next to each country's on-track probability
+    (frozen main fit and, when present, the W-window ladder fit) and its gap filling."""
+    dq = pd.read_csv("data/rev1/who_ghe2023_table4_1.csv").rename(columns={"iso3": "unique_id"})
+    long_df, imp, _ = _inputs()
+    nofill = set(pd.read_csv(SRC / "clean_long_nofill.csv", dtype={"unique_id": str}).unique_id)
+    last = long_df.groupby("unique_id").ds.max()
+    imp = imp.assign(last=imp.unique_id.map(last))
+    rows = []
+    for u in sorted(long_df.unique_id.unique()):
+        g = imp[imp.unique_id == u]
+        rows.append(dict(unique_id=u, n_imputed=len(g),
+                         n_imputed_in_window=int((g.ds > g["last"] - w).sum()),
+                         imputed_years=";".join(map(str, g.ds)), in_nofill_sample=u in nofill))
+    out = dq.merge(pd.DataFrame(rows), on="unique_id", how="right")
+
+    def wide(t3, tag):
+        t = t3.pivot(index="unique_id", columns="year", values="p_on_track")
+        return t.rename(columns=lambda y: f"p{y}_{tag}").reset_index()
+
+    out = out.merge(wide(pd.read_csv(SRC / "tables/T3_assessment_main.csv",
+                                     dtype={"unique_id": str}), "frozen"), on="unique_id")
+    lad = OUT / f"W{w}" / "T3_assessment_project.csv"
+    if lad.exists():
+        t3 = pd.read_csv(lad, dtype={"unique_id": str})
+        out = out.merge(wide(t3, "ladder"), on="unique_id").merge(
+            t3.drop_duplicates("unique_id")[["unique_id", "converged_rank"]], on="unique_id")
+    out.to_csv(OUT / f"W{w}" / "data_quality.csv", index=False)
+    cols = [c for c in out.columns if c.startswith("p20")]
+    top = out.sort_values(cols[0], ascending=False).head(10)
+    print(top[["unique_id", "quality", "usab_min", "usab_max", "used_in_GHE", "n_imputed",
+               "in_nofill_sample", *cols]].to_string(index=False))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["backtest", "project", "window", "evaluate"])
+    ap.add_argument("stage", choices=["backtest", "project", "window", "evaluate", "dq"])
     ap.add_argument("--window", type=int, required=True)
     ap.add_argument("--origin", type=int)
     a = ap.parse_args(argv)
@@ -187,6 +221,8 @@ def main(argv=None):
         if a.origin is None:
             ap.error("backtest needs --origin")
         backtest(a.window, a.origin)
+    elif a.stage == "dq":
+        data_quality(a.window)
     elif a.stage == "evaluate":
         evaluate(a.window)
     elif a.stage == "window":
