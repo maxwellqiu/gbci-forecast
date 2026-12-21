@@ -126,9 +126,60 @@ def window(w: int) -> None:
     print(f"[rev1 window W{w}] {len(bt)} rows, models {sorted(bt.model.unique())}", flush=True)
 
 
+def evaluate(w: int) -> None:
+    """Plan §2 (takeover re-judged), §3 (C1 reading), §4, §5 on the W-window outputs."""
+    import glob
+
+    from gbci.config import DEV_ORIGINS, ORIGINS, TEST_ORIGINS
+    from gbci.evaluate import mase_scales, scores_on_takeover_cells, takeover_by_origin_subset
+    from gbci.retro import retro_samples
+    from gbci.rev1.skill import dm_family, skill_table
+
+    d = OUT / f"W{w}"
+    long_df, imp, _ = _inputs()
+    arch = pd.read_csv(SRC / "backtest_h10.csv", dtype={"unique_id": str})
+    arch_p = pd.read_csv(SRC / "retro_probs.csv", dtype={"unique_id": str})
+    lad = pd.concat([pd.read_csv(f, dtype={"unique_id": str})
+                     for f in sorted(glob.glob(str(d / "backtest_o*.csv")))])
+    lad_p = pd.concat([pd.read_csv(f, dtype={"unique_id": str})
+                       for f in sorted(glob.glob(str(d / "retro_probs_o*.csv")))])
+    origins_done = sorted(int(o) for o in lad.origin.unique())
+    lad, lad_p = lad.assign(model="bayes_ladder"), lad_p.assign(model="bayes_ladder")
+    win = pd.read_csv(d / "backtest_window.csv", dtype={"unique_id": str})
+    win_p = pd.read_csv(d / "retro_probs_window.csv", dtype={"unique_id": str})
+    bt = pd.concat([arch, lad, win], ignore_index=True)
+    probs = pd.concat([arch_p, lad_p, win_p], ignore_index=True)
+    scales = mase_scales(long_df, ORIGINS)
+    samples = retro_samples(long_df, imp, bt[["unique_id", "origin"]].drop_duplicates(), 10)
+    models = ["bayes_ladder", "bayes", "ensemble", "ets", "arima", "drift", "lgbm_id",
+              f"ensemble_w{w}", f"ets_w{w}", f"arima_w{w}", f"drift_w{w}"]
+    out = {}
+    for ref in ("ensemble",):
+        for prop in ("bayes_ladder", "bayes"):
+            out[f"takeover_{prop}"] = takeover_by_origin_subset(bt, scales, samples, probs,
+                                                                ref, prop)
+    sc = scores_on_takeover_cells(bt, scales, models, "ensemble", "bayes_ladder")
+    sc = sc[sc.h == 10]
+    br = skill_table(samples, probs[probs.model.isin(models)],
+                     {"dev": DEV_ORIGINS, "test": TEST_ORIGINS})
+    out["scores_test_h10"] = sc.merge(br[br.split == "test"][["model", "brier"]], on="model",
+                                      how="left")
+    out["skill"] = br
+    pairs = [("bayes_ladder", r) for r in ("ets", "ensemble", f"ets_w{w}", f"ensemble_w{w}")]
+    pairs += [("bayes", r) for r in ("ets", "ensemble")]
+    out["dm_test"] = dm_family(bt, pairs, 10, TEST_ORIGINS)
+    s = sc.set_index("model").mase
+    c1 = bool(min(s[f"ets_w{w}"], s[f"ensemble_w{w}"]) <= s["bayes_ladder"])
+    meta = dict(window=w, commit=_commit(), ladder_origins=origins_done,
+                c1_window_closes_gap=c1, mase_test=s.round(4).to_dict())
+    _save(d, "evaluate", meta, **out)
+    print(json.dumps(meta, indent=1))
+    print(out["takeover_bayes_ladder"].to_string())
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["backtest", "project", "window"])
+    ap.add_argument("stage", choices=["backtest", "project", "window", "evaluate"])
     ap.add_argument("--window", type=int, required=True)
     ap.add_argument("--origin", type=int)
     a = ap.parse_args(argv)
@@ -136,6 +187,8 @@ def main(argv=None):
         if a.origin is None:
             ap.error("backtest needs --origin")
         backtest(a.window, a.origin)
+    elif a.stage == "evaluate":
+        evaluate(a.window)
     elif a.stage == "window":
         window(a.window)
     else:
