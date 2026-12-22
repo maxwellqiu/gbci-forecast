@@ -79,10 +79,17 @@ def project(window: int) -> None:
     (fit,) = fits
     r = fit.rev1
     t3 = t3.merge(country_flags(r["diag"], fit.ids), on="unique_id", how="left")
+    # projection paths of the same fit (same seed as assess_bayes), for Figs 2 and 7
+    from gbci.models.bayes import frame_from_draws, predict_draws
+    last = long_df.groupby("unique_id").ds.max()
+    y, _ = predict_draws(fit, int(END_YEAR - last.min()), bayes_settings().get("seed", 42))
+    proj = frame_from_draws(fit, y)
+    proj = proj[proj.ds <= END_YEAR].reset_index(drop=True)
     meta = dict(window=window, commit=_commit(), level=r["level"], converged=r["converged"],
                 centred=r["centred"], wall_s=round(time.perf_counter() - t0, 1),
                 levels=ladder.LEVELS)
     _save(OUT / f"W{window}", "project", meta, T3_assessment=t3, diag_rank=r["diag"],
+          projection=proj,
           ladder=pd.DataFrame(rec), derived=pd.concat(derived, ignore_index=True))
     on = {y: int((t3[t3.year == y].p_on_track >= 0.5).sum()) for y in (2030, 2040)}
     print(f"[rev1 project W{window}] level {r['level']} converged {r['converged']}; "
@@ -161,7 +168,7 @@ def evaluate(w: int) -> None:
                                                                 ref, prop)
     sc = scores_on_takeover_cells(bt, scales, models, "ensemble", "bayes_ladder")
     sc = sc[sc.h == 10]
-    br = skill_table(samples, probs[probs.model.isin(models)],
+    br = skill_table(samples, probs,  # every model with retro probabilities
                      {"dev": DEV_ORIGINS, "test": TEST_ORIGINS})
     out["scores_test_h10"] = sc.merge(br[br.split == "test"][["model", "brier"]], on="model",
                                       how="left")
@@ -216,6 +223,54 @@ def accuracy(w: int) -> None:
     print(json.dumps(meta, indent=1))
 
 
+def decline(w: int) -> None:
+    """Plan §12: required annual decline (T8) from the W-window ladder projection's targets."""
+    from gbci.config import CHECKPOINTS
+    from gbci.decline import required_decline
+
+    d = OUT / f"W{w}"
+    long_df, imp, _ = _inputs()
+    t3 = pd.read_csv(d / "T3_assessment_project.csv", dtype={"unique_id": str})
+    t8 = required_decline(long_df, imp, t3, checkpoints=CHECKPOINTS)
+    meets = t8[t8.recent_pct <= t8.req_2040_pct]
+    meta = dict(window=w, commit=_commit(),
+                median_req_2030=round(float(t8.req_2030_pct.median()), 3),
+                median_req_2040=round(float(t8.req_2040_pct.median()), 3),
+                median_recent=round(float(t8.recent_pct.median()), 3),
+                n_rising=int((t8.recent_pct > 0).sum()),
+                median_gap_2040=round(float(t8.gap_2040_pct.median()), 3),
+                meets_2040=sorted(meets.unique_id),
+                meets_2040_whole_ci=sorted(t8[t8.recent_hi <= t8.req_2040_pct].unique_id),
+                below_2030=sorted(t8[t8.below_2030].unique_id))
+    _save(d, "decline", meta, T8_required_decline=t8)
+    print(json.dumps(meta, indent=1))
+
+
+def agreement(w: int) -> None:
+    """Plan §12: Table 7 recomputed against the new main projection (ladder level 1, W=20).
+
+    Run with GBCI_REV1_OUT pointing at the level-1 outputs; ``w`` is the main window (20).
+    Alternatives: the frozen fit, the archived sensitivity analyses, and W=30 level 1."""
+    from gbci.project import sensitivity_agreement
+
+    rd = lambda f: pd.read_csv(f, dtype={"unique_id": str})
+    tab = SRC / "tables"
+    res = {"main": rd(OUT / f"W{w}" / "T3_assessment_project.csv"),
+           "frozen_fit": rd(tab / "T3_assessment_main.csv"),
+           "ensemble": rd(tab / "T3_assessment_preregistered.csv"),
+           "second_best": rd(tab / "T3_assessment_second_best.csv"),
+           "pre2020": rd(tab / "T3_assessment_pre2020.csv"),
+           "covid_interp": rd(tab / "T3_assessment_covid_interp.csv"),
+           "nofill": rd(tab / "T3_assessment_nofill.csv")}
+    w30 = OUT / "W30" / "T3_assessment_project.csv"
+    if w30.exists():
+        res["window_30"] = rd(w30)
+    ag = sensitivity_agreement(res)
+    _save(OUT / f"W{w}", "agreement", dict(window=w, commit=_commit(), analyses=list(res)),
+          T3b_agreement=ag)
+    print(ag.to_string())
+
+
 def data_quality(w: int) -> None:
     """Plan §7: WHO GHE 2023 quality indicators next to each country's on-track probability
     (frozen main fit and, when present, the W-window ladder fit) and its gap filling."""
@@ -252,7 +307,7 @@ def data_quality(w: int) -> None:
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["backtest", "project", "window", "evaluate", "dq", "accuracy"])
+    ap.add_argument("stage", choices=["backtest", "project", "window", "evaluate", "dq", "accuracy", "decline", "agreement"])
     ap.add_argument("--window", type=int, required=True)
     ap.add_argument("--origin", type=int)
     a = ap.parse_args(argv)
@@ -260,6 +315,10 @@ def main(argv=None):
         if a.origin is None:
             ap.error("backtest needs --origin")
         backtest(a.window, a.origin)
+    elif a.stage == "agreement":
+        agreement(a.window)
+    elif a.stage == "decline":
+        decline(a.window)
     elif a.stage == "accuracy":
         accuracy(a.window)
     elif a.stage == "dq":

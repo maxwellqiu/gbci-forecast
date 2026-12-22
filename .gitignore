@@ -9,3 +9,7 @@ data/raw/gbd2023_*
 outputs_pre_bayes/
 outputs_pre_fixwave/
 submission/
+
+# revision 1: reviewer comments and response letter stay local (not public)
+paper/rev1/
+scripts/rev1_make_letter.py
