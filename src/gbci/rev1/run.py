@@ -13,6 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from gbci.backtest import run_backtest_bayes
@@ -177,6 +178,44 @@ def evaluate(w: int) -> None:
     print(out["takeover_bayes_ladder"].to_string())
 
 
+def accuracy(w: int) -> None:
+    """Plan §11 Q31: all-horizon accuracy with country-cluster bootstrap 95% intervals.
+
+    ``all``: every origin, pre-specified candidates plus the frozen bayes (T1/T1b scope).
+    ``test``: test origins, the same models plus the W-window ladder refit and comparators."""
+    import glob
+
+    from gbci.config import CANDIDATES, ORIGINS, TEST_ORIGINS
+    from gbci.evaluate import mase_scales, score
+    from gbci.rev1.accuracy import boot_scores
+
+    d = OUT / f"W{w}"
+    long_df, _, _ = _inputs()
+    arch = pd.read_csv(SRC / "backtest_h10.csv", dtype={"unique_id": str})
+    lad = pd.concat([pd.read_csv(f, dtype={"unique_id": str})
+                     for f in sorted(glob.glob(str(d / "backtest_o*.csv")))]).assign(
+        model="bayes_ladder")
+    win = pd.read_csv(d / "backtest_window.csv", dtype={"unique_id": str})
+    cands = [m for m in CANDIDATES if m in set(arch.model)]
+    scales = mase_scales(long_df, ORIGINS)
+    out, check = {}, {}
+    for name, models in (("all_cands", cands), ("all", [*cands, "bayes"])):
+        b = boot_scores(arch, scales, models)
+        f = score(arch, scales, models).set_index(["model", "h"]).loc[
+            b.set_index(["model", "h"]).index]
+        check[name] = bool(np.allclose(b.mase.to_numpy(), f.mase.to_numpy()))
+        out[f"accuracy_{name}"] = b
+    bt = pd.concat([arch, lad, win], ignore_index=True)
+    bt = bt[bt.origin.isin(TEST_ORIGINS)]
+    tm = [*cands, "bayes", "bayes_ladder", f"ets_w{w}", f"arima_w{w}", f"drift_w{w}",
+          f"ensemble_w{w}"]
+    out["accuracy_test"] = boot_scores(bt, scales, tm)
+    meta = dict(window=w, commit=_commit(), n_boot=2000, seed=42,
+                point_estimates_match_frozen_score=check)
+    _save(d, "accuracy", meta, **out)
+    print(json.dumps(meta, indent=1))
+
+
 def data_quality(w: int) -> None:
     """Plan §7: WHO GHE 2023 quality indicators next to each country's on-track probability
     (frozen main fit and, when present, the W-window ladder fit) and its gap filling."""
@@ -213,7 +252,7 @@ def data_quality(w: int) -> None:
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["backtest", "project", "window", "evaluate", "dq"])
+    ap.add_argument("stage", choices=["backtest", "project", "window", "evaluate", "dq", "accuracy"])
     ap.add_argument("--window", type=int, required=True)
     ap.add_argument("--origin", type=int)
     a = ap.parse_args(argv)
@@ -221,6 +260,8 @@ def main(argv=None):
         if a.origin is None:
             ap.error("backtest needs --origin")
         backtest(a.window, a.origin)
+    elif a.stage == "accuracy":
+        accuracy(a.window)
     elif a.stage == "dq":
         data_quality(a.window)
     elif a.stage == "evaluate":
