@@ -196,11 +196,13 @@ death rate per 100,000, with the main model's median projection. AI note: figure
 code written with AI assistance (see Use of AI tools).
 <!-- outputs/rev1/who_main/figures/F1_trajectories.png -->
 
-**Data quality (revision-stage analysis).** For each of the 62 countries we recorded the
-quality rating of its cause-of-death registration data and the range of the usable share of
-registered deaths, as published by WHO for the Global Health Estimates 2023, and whether
-WHO used the country's registration data for its own cause-of-death estimates
-[@who2026ghemethods]. Data quality was not used as an inclusion criterion, so that the
+**Data quality (revision-stage analysis).** For each of the 62 countries we recorded three
+indicators published by WHO for the Global Health Estimates 2023 [@who2026ghemethods]: the
+quality rating of its cause-of-death registration data (high, medium or low, based on
+average usability since 2013); the range over years of usability, that is, the
+completeness of death registration multiplied by the share of deaths not assigned to
+ill-defined or unusable causes; and whether WHO used the country's registration data for
+its own cause-of-death estimates. Data quality was not used as an inclusion criterion, so that the
 sample is the one on which the backtest was run; it is reported alongside the results.
 [rev1/data_quality]
 
@@ -316,8 +318,9 @@ and loss; a Wilcoxon signed-rank test on the same differences was a secondary ch
 Countries share calendar years, so these tests treat correlated units as independent and
 may be anti-conservative. (Revision-stage analysis:) The proposed model was also compared
 with ETS and the ensemble, and with their 20-year-window versions (see Proposed model), on
-the three test origins only, at h = 10, with both losses; Holm adjustment was applied
-within each loss across these four comparisons.
+the three test origins only, at h = 10, with both losses. Holm adjustment was applied
+within each loss across six comparisons: these four for the revision-stage refits, and the
+comparisons with ETS and the ensemble for the original fits.
 
 ## Model selection rule
 
@@ -357,7 +360,7 @@ and for the ensemble the interval being read off is not that of a distribution (
 Second, the global models learn one pattern of change from all countries in the pool. A post
 hoc analysis of the stage-1 results showed that LightGBM trained on all 201 GBD countries projected the 62 WHO countries to
 roughly flat rates, whereas trained on those 62 alone it projected declines (Results,
-Table 12). A model whose projection for a country depends on which other countries are in
+Validation on GBD and Eurostat). A model whose projection for a country depends on which other countries are in
 the pool can pull the probability for a country with falling rates towards that of
 countries with rising rates.
 
@@ -657,9 +660,9 @@ The proposed Bayesian model gave the most accurate 10-year-ahead forecasts on th
 origins, the primary outcome. Its MASE at h = 10 was 1.84 (95% interval 1.46–2.26),
 against 2.36 (1.89–2.90) for ETS, the most accurate pre-specified method on these origins,
 and 2.48 (1.88–3.13) for the ensemble, and its 95% intervals covered 94.5% of outcomes
-(Table 3). Its advantage over ETS was statistically supported for absolute error after Holm
+(details in The proposed model on the WHO test origins, below). Its advantage over ETS was statistically supported for absolute error after Holm
 adjustment (p = 0.019); its advantage over the ensemble was not (p = 0.067), and with
-squared error neither was (Table 4). These figures come from the revision-stage refits,
+squared error neither was. These figures come from the revision-stage refits,
 all of which met the convergence criterion; the original fits gave a MASE of 1.85. The
 leading pre-specified methods could not be separated from one another on accuracy (next
 section).
@@ -1036,8 +1039,8 @@ and 2 as low, and did not use the registration data of 9 for its own estimates (
 The countries most likely to be on track are not those with the most secure data (Table
 8). Kazakhstan, the most likely in every analysis, has data rated high quality, but WHO
 excluded them from its estimates because the cause-of-death pattern they implied was
-implausible. Georgia's data are of medium quality, with a usable share of registered
-deaths as low as 30% in some years. Armenia and Georgia enter the analysis only through gap
+implausible. Georgia's data are of medium quality, with usability as low as 30% in
+some years. Armenia and Georgia enter the analysis only through gap
 filling, and neither Kazakhstan nor Georgia met the per-country convergence criterion.
 Only Switzerland and Denmark in 2030, and Denmark in 2040, are on track with registration
 data that are rated high quality, used by WHO and free of gap filling; Israel, which meets
@@ -1047,7 +1050,7 @@ all three conditions, the counts are 2 for 2030 and 1 for 2040. [rev1/data_quali
 **Table 8. Data quality and convergence of the countries on track, or at the threshold,
 in the main WHO analysis.**
 
-| Country | p 2030 / 2040 | WHO quality rating | Usable deaths (%) | Data used by WHO | Years gap-filled | In sample without filling | Converged (main fit) |
+| Country | p 2030 / 2040 | WHO quality rating | Usability (%) | Data used by WHO | Years gap-filled | In sample without filling | Converged (main fit) |
 |---|---|---|---|---|---|---|---|
 | Kazakhstan | 0.91 / 0.81 | high | 79–90 | no (implausible cause pattern) | 3 | yes | no |
 | Georgia | 0.63 / 0.51 | medium | 30–89 | yes | 7 | no | no |
@@ -1056,8 +1059,8 @@ in the main WHO analysis.**
 | Denmark | 0.54 / 0.53 | high | 82–86 | yes | 0 | yes | yes |
 | Israel | 0.49 / 0.37 | high | 77–83 | yes | 0 | yes | yes |
 
-p, probability of being on track; quality rating and usable share of registered deaths
-(range over years) as published by WHO for the Global Health Estimates 2023
+p, probability of being on track; quality rating and usability (completeness of
+registration × share of deaths with a usable cause; range over years) as published by WHO for the Global Health Estimates 2023
 [@who2026ghemethods]; converged, all of the country's own parameters met the revision-stage
 criterion. AI note: the WHO indicators were extracted with AI assistance and checked by
 hand against the WHO report; values computed by code written with AI assistance (see Use
@@ -1513,8 +1516,8 @@ settings. (`docs/bayes-dev-log.md`)
 **S2 File. Revision-stage analyses.** The analysis plan for the revision, with the
 convergence criterion, the escalation of sampler settings and the reading rules written
 down before the analyses were run; the escalation record of every refit; the extraction of
-the WHO data-quality indicators; and the full W = 30 assessment.
-(`docs/superpowers/plans/2026-12-20-plos-revision-1.md`, `outputs/rev1/`)
+the WHO data-quality indicators; the window comparators; the full W = 30 assessment; and
+the countries in the analysis without gap filling. (`paper/S2_File.md`)
 
 **S1 Table. Retrospective GBCI check, all models, splits and calibration bins.** Including
 (revision-stage) the AUC with bootstrap interval, the Brier-score decomposition and the

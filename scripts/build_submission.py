@@ -30,12 +30,28 @@ MIN_W, MAX_W, MAX_H = 789, 2250, 2625
 ABSTRACT_MAX_WORDS = 300
 
 T = ROOT / "outputs"
+R = T / "rev1"
+W20, W30 = R / "who/W20", R / "who/W30"
+L20, L30 = R / "who_L1/W20", R / "who_L1/W30"
+
+
+def _per_fit(stem: str) -> dict:
+    """One sheet per revision-stage fit (5 backtest origins and the projection), W = 20 and 30."""
+    out = {}
+    for w, d in (("W20", W20), ("W30", W30)):
+        for o in (2004, 2006, 2008, 2010, 2012):
+            out[f"{w}_{stem}_o{o}"] = d / f"{stem}_o{o}.csv"
+    return out
+
+
 S_TABLES = {
     "S1_Table": {
         "who_retro_scores": T / "who/tables/T9_retro_scores.csv",
         "who_retro_calibration": T / "who/tables/T9b_retro_calibration.csv",
         "gbd_retro_scores": T / "gbd/tables/T9_retro_scores.csv",
         "gbd_retro_calibration": T / "gbd/tables/T9b_retro_calibration.csv",
+        "who_skill_W20": W20 / "skill_evaluate.csv",
+        "who_skill_W30": W30 / "skill_evaluate.csv",
     },
     "S2_Table": {
         "who_backtest": T / "who/bayes_diagnostics.csv",
@@ -44,16 +60,28 @@ S_TABLES = {
         "gbd_projection": T / "gbd/bayes_diagnostics_project.csv",
         "eurostat_backtest": T / "eurostat/bayes_diagnostics.csv",
         "cross_same_model": T / "cross/bayes_diagnostics_cross.csv",
+        **{k.replace("ladder", "escalation"): v for k, v in _per_fit("ladder").items()},
+        **{k.replace("diag_rank", "rank"): v for k, v in _per_fit("diag_rank").items()},
+        "W20_escalation_projection": R / "who/W20/ladder_project.csv",
+        "W30_escalation_projection": R / "who/W30/ladder_project.csv",
+        "W20_rank_projection_L1": L20 / "diag_rank_project.csv",
+        "W30_rank_projection_L1": L30 / "diag_rank_project.csv",
+        "W20_rank_projection_L3": W20 / "diag_rank_project.csv",
+        "W30_rank_projection_L3": W30 / "diag_rank_project.csv",
     },
     "S3_Table": {
-        "who_main": T / "who/tables/T3_assessment_main.csv",
+        "who_main": L20 / "T3_assessment_project.csv",
+        "data_quality": L20 / "data_quality.csv",
     },
     "S4_Table": {
+        "agreement_main": L20 / "T3b_agreement_agreement.csv",
+        "original_fit": T / "who/tables/T3_assessment_main.csv",
+        "window_30": L30 / "T3_assessment_project.csv",
         "second_best": T / "who/tables/T3_assessment_second_best.csv",
         "pre2020": T / "who/tables/T3_assessment_pre2020.csv",
         "covid_interp": T / "who/tables/T3_assessment_covid_interp.csv",
         "nofill": T / "who/tables/T3_assessment_nofill.csv",
-        "agreement": T / "who/tables/T3b_sensitivity_agreement.csv",
+        "agreement_original": T / "who/tables/T3b_sensitivity_agreement.csv",
         "prereg_main": T / "who/tables/T3_assessment_preregistered.csv",
         "prereg_pre2020": T / "who/tables/T3_preregistered_pre2020.csv",
         "prereg_covid_interp": T / "who/tables/T3_preregistered_covid_interp.csv",
@@ -66,10 +94,29 @@ S_TABLES = {
         "longchain": T / "who/tables/T3_bayes_longchain.csv",
         "longchain_counts": T / "who/tables/T3_bayes_longchain_counts.csv",
         "derived_rhat": T / "who/tables/T3_bayes_derived_rhat.csv",
+        "level3_W20": W20 / "T3_assessment_project.csv",
+        "level3_W30": W30 / "T3_assessment_project.csv",
+        "derived_rank_L1_W20": L20 / "derived_project.csv",
+        "derived_rank_L3_W20": W20 / "derived_project.csv",
     },
     "S6_Table": {
-        "who_required_decline": T / "who/tables/T8_required_decline.csv",
+        "who_required_decline": L20 / "T8_required_decline_decline.csv",
         "gbd_required_decline": T / "gbd/tables/T8_required_decline.csv",
+    },
+    "S7_Table": {
+        "W20_test_origins": W20 / "accuracy_test_accuracy.csv",
+        "W20_all_origins": W20 / "accuracy_all_accuracy.csv",
+        "W20_all_origins_candidates": W20 / "accuracy_all_cands_accuracy.csv",
+        "W30_test_origins": W30 / "accuracy_test_accuracy.csv",
+    },
+    "S8_Table": {
+        "W20_dm_tests": W20 / "dm_test_evaluate.csv",
+        "W20_takeover_refits": W20 / "takeover_bayes_ladder_evaluate.csv",
+        "W20_takeover_original": W20 / "takeover_bayes_evaluate.csv",
+        "W30_dm_tests": W30 / "dm_test_evaluate.csv",
+        "W30_takeover_refits": W30 / "takeover_bayes_ladder_evaluate.csv",
+        "W20_test_h10_scores": W20 / "scores_test_h10_evaluate.csv",
+        "W30_test_h10_scores": W30 / "scores_test_h10_evaluate.csv",
     },
 }
 
@@ -293,6 +340,8 @@ def main() -> None:
                  + (" (fill in the date first)" if undated else ""))
     pandoc(ROOT / "docs/bayes-dev-log.md", OUT / "S1_File.docx")
     lines.append("S1_File.docx  <- docs/bayes-dev-log.md")
+    pandoc(PAPER / "S2_File.md", OUT / "S2_File.docx")
+    lines.append("S2_File.docx  <- paper/S2_File.md")
     lines += write_s_tables()
     print("\n".join(lines))
 
