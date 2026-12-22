@@ -174,3 +174,25 @@ Not used as an inclusion criterion.
 - Q26 Title: "Required versus recent declines in breast cancer mortality: forecasting progress
   toward the WHO Global Breast Cancer Initiative target in 62 countries with a hierarchical
   Bayesian model".
+
+## 11. Round 4 decisions (2026-12-22; author: "全部同意")
+
+- Q27 Discussion: (1) Principal findings lead with the Q22 answer, then required vs recent
+  decline, then on-track count (Q21/Q25); (2) pooling section takes in C1 and withdraws the
+  "all due to pooling" claim; (3) convergence section rewritten on rank-normalised results (all
+  5 origins converge, projection does not; the 2012 R-hat 3.21 problem resolved, per-origin
+  MASE given); (4) new data-quality limitation incl. registration change as an alternative
+  explanation, skill per Q24; (5) monitoring implications made concrete (gap, interval, quality
+  flag, not on/off-track alone).
+- Q28 Response letter: English, point by point (italic quote / Response / Changes with page and
+  line of the clean manuscript); also answer both journal requirements; concede C1, C2, C7;
+  "Reviewer 1 / Reviewer 2"; docx.
+- Q29 Track changes: keep the submitted submission/Manuscript.docx in submission/original/;
+  build clean docx with pandoc; Word Compare via AppleScript, manual fallback.
+- Q30 New analyses go in the existing subsections marked "(revision-stage analysis)"; full
+  tables in S7 Table and S2 File; flow chart becomes Fig 1, others renumbered.
+- Q31 New S table: all horizons 1-10, MASE, RMSE, MAE, Cov80, Cov95 per model, MASE and RMSE
+  with country-cluster bootstrap 95% intervals (2000 replicates); Table 1 gains RMSE and the
+  h=10 MASE interval; abbreviations under each table.
+- Q32 Procedural detail of selection rule, freeze and takeover moves to S1 File; main-text
+  sections rewritten purpose-first; main text grows by at most ~10%.
