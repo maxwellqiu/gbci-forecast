@@ -401,7 +401,7 @@ common range. The priors were set before any test origin was fitted; the only on
 during development was the scale of the slope-noise hyperprior (from 0.5 to 0.25).
 
 **Inference.** Given the static parameters the model is linear and Gaussian, so the latent
-states were integrated out with a Kalman filter [@durbin2012], and the static parameters
+states were integrated out with a Kalman filter [@durbin2012]. The static parameters
 were sampled with the No-U-Turn Sampler [@hoffman2014] in NumPyro [@phan2019]: 4 chains of
 1,000 warm-up and 2,000 retained iterations, target acceptance probability 0.95, maximum
 tree depth 10, diagonal mass matrix, seed 42, double precision. Latent paths were then drawn
@@ -438,9 +438,9 @@ the takeover rule were recomputed from the refitted fits, with the rule unchange
 **Development, freeze and test.** These steps kept the evaluation of the proposed model
 out of sample: everything that was tuned was tuned on data the test did not use.
 Development used only the WHO origins 2004 and 2006. On these origins the window W was
-chosen from {20, 30, all years} by the stage-1 selection rule, and only prior scales, the
-prior on $\phi$, the parametrisation, the run length and the sampler settings were adjusted,
-until both development fits met the convergence target; the structure of the model was not
+chosen from {20, 30, all years} by the stage-1 selection rule. Until both development fits
+met the convergence target, only prior scales, the prior on $\phi$, the parametrisation, the
+run length and the sampler settings were adjusted; the structure of the model was not
 changed (S1 File). The code, the settings and the takeover rule were then committed and
 tagged `bayes-frozen` (commit 1e390e5) before any fit on a test origin (WHO 2008, 2010 and
 2012), a GBD series or a Eurostat series.
@@ -534,15 +534,15 @@ calibration plot (bins 0–0.1, 0.1–0.2, 0.2–0.3, 0.3–0.5 and 0.5–1).
 
 *(Revision-stage analysis.)* With only about one sample in ten on track, a forecast that no
 country is on track already has a low Brier score, so a score close to it does not by
-itself show that probabilities carry no information. We therefore added measures that
-separate the ability to rank countries from calibration: the area under the ROC curve
-(AUC), the probability that a sample that was on track received a higher probability than
-one that was not (0.5 means no ability to rank) [@hanley1982], with a bootstrap interval
-over countries; the decomposition of the Brier score into reliability (distance of the
-probabilities from the observed frequencies; lower is better) and resolution (variation of
-the observed frequencies between probability levels; higher is better) [@murphy1973], with
-five equal-width bins; and the share of on-track calls (p ≥ 0.5) that were correct,
-compared with the base rate by a one-sided Fisher exact test. Development and test origins
+itself show that probabilities carry no information. We therefore added three measures that
+separate the ability to rank countries from calibration. The area under the ROC curve (AUC)
+is the probability that a sample that was on track received a higher probability than one
+that was not; 0.5 means no ability to rank [@hanley1982]. Its interval came from a bootstrap
+over countries. The Brier score was decomposed, with five equal-width bins, into
+reliability (the distance of the probabilities from the observed frequencies; lower is
+better) and resolution (the variation of the observed frequencies between probability
+levels; higher is better) [@murphy1973]. Finally, the share of on-track calls (p ≥ 0.5)
+that were correct was compared with the base rate by a one-sided Fisher exact test. Development and test origins
 were reported separately; the takeover used the test origins only. GBD (origins 2009–2013)
 was checked the same way; Eurostat was not, because its horizon is 3 years.
 
@@ -629,8 +629,8 @@ article. The figure and table legends carry a short note referring to this secti
 The proposed Bayesian model gave the most accurate 10-year-ahead forecasts on the WHO test
 origins, the primary outcome. Its MASE at h = 10 was 1.84 (95% interval 1.46–2.26),
 against 2.36 (1.89–2.90) for ETS, the most accurate pre-specified method on these origins,
-and 2.48 (1.88–3.13) for the ensemble, and its 95% intervals covered 94.5% of outcomes
-(details in The proposed model on the WHO test origins, below). Its advantage over ETS was statistically supported for absolute error after Holm
+and 2.48 (1.88–3.13) for the ensemble. Its 95% intervals covered 94.5% of outcomes (see The
+proposed model on the WHO test origins, below). Its advantage over ETS was statistically supported for absolute error after Holm
 adjustment (p = 0.019); its advantage over the ensemble was not (p = 0.067), and with
 squared error neither was. These figures come from the revision-stage refits,
 all of which met the convergence criterion; the original fits gave a MASE of 1.85. The
@@ -700,10 +700,10 @@ fell to 59.8%. LightGBM (98.1–99.1%) and the MLP (99.1%) stayed conservative. 
 
 ## The proposed model on the WHO test origins
 
-On the development origins W = 20 and W = 30 could not be separated (MASE at h = 10 1.888
-and 1.896, a difference smaller than the Monte Carlo variation between development runs),
-and W = 20 was chosen as the rule required; the full history was not within the margin
-(2.726). W = 30 had the lower development Brier score (0.0724 against 0.0881), the only one
+On the development origins W = 20 and W = 30 could not be separated: their MASE at h = 10
+was 1.888 and 1.896, a difference smaller than the Monte Carlo variation between
+development runs. W = 20 was chosen as the rule required; the full history was not within
+the margin (2.726). W = 30 had the lower development Brier score (0.0724 against 0.0881), the only one
 below the constant forecast's 0.0748, but the window rule does not use it (S1 File). The
 whole assessment was therefore repeated with W = 30 (below and S2 File).
 
@@ -1224,11 +1224,11 @@ advance, and we report it as not converged.
 
 The failing parameters are the noise scales of a few countries, which are weakly
 identified in short series because level noise and slope noise can partly substitute for
-each other. The on-track probabilities were nevertheless stable across every fit we ran:
-the probabilities of on-track countries differed by at most 0.021 between seeds and by at
-most 0.006 between the level-1 and level-3 refits, less than their distance from the 0.5
-threshold except for Israel (2030) and Georgia (2040), whose calls should be read as
-undetermined. The failures are concentrated at the top of the list: Kazakhstan and Georgia
+each other. The on-track probabilities were nevertheless stable across every fit we ran.
+Those of on-track countries differed by at most 0.021 between seeds and by at most 0.006
+between the level-1 and level-3 refits. These differences are smaller than the distance
+from the 0.5 threshold for every on-track country except Israel (2030) and Georgia (2040),
+whose calls should be read as undetermined. The failures are concentrated at the top of the list: Kazakhstan and Georgia
 did not converge, whereas Armenia, Switzerland and Denmark did. Stability across runs does
 not prove that the whole posterior was explored, so the probabilities of Kazakhstan and
 Georgia should be read with caution. The aggregate conclusion does not depend on them: the
@@ -1267,8 +1267,7 @@ was informed by that analysis. When it was designed and the takeover rule was se
 pre-specified backtest results of the other models, including those on the later test
 origins, were already known. The model itself was tuned only on the 2004 and 2006 origins
 and was not fitted to a test origin before the freeze, so the test comparison is out of
-sample for the proposed model; but it is pre-committed, not blind, and is not a blind
-comparison with the ensemble.
+sample for the proposed model. It is not, however, a blind comparison with the ensemble.
 
 Third, the takeover is fragile: it depends on which test origins are included, coverage
 is the only criterion that ever decided it, and the ensemble's coverage is measured on an
@@ -1323,11 +1322,10 @@ blind.
 ## Future work
 
 Age-specific forecasts would separate the effects of screening, treatment and cohort
-changes. The proposed model could be extended with covariates, such as screening coverage,
-and with a joint model of registration data and modelled estimates, which would allow
-countries with shorter registration series to be included, or of registration data and an
-indicator of registration quality, which would let data quality enter the probabilities
-directly. The noise scales that failed to converge may need a different parametrisation or
+changes. The proposed model could be extended with covariates, such as screening coverage.
+Modelling registration data jointly with modelled estimates would allow countries with
+shorter registration series to be included, and modelling them jointly with an indicator of
+registration quality would let data quality enter the probabilities directly. The noise scales that failed to converge may need a different parametrisation or
 more informative priors, tested on new data, before the model is used for monitoring.
 Finally, the retrospective check should be repeated as more years of data accumulate; with
 so few countries meeting the target in the past, it has little power to distinguish
