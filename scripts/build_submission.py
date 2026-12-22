@@ -110,6 +110,8 @@ S_TABLES = {
         "W30_test_origins": W30 / "accuracy_test_accuracy.csv",
     },
     "S8_Table": {
+        "prespecified_dm_vs_ensemble": T / "who/tables/T2_dm.csv",
+        "original_dm_bayes_all_origins": T / "who/tables/T2b_dm_bayes.csv",
         "W20_dm_tests": W20 / "dm_test_evaluate.csv",
         "W20_takeover_refits": W20 / "takeover_bayes_ladder_evaluate.csv",
         "W20_takeover_original": W20 / "takeover_bayes_evaluate.csv",
