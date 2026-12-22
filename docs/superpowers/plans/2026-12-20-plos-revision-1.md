@@ -150,3 +150,27 @@ Not used as an inclusion criterion.
 7. Grilling round 3: interpretation and wording given the results.
 8. Manuscript, response letter, three PLOS files, NAAS figure check.
 9. Tag `v1.1-revision`, new Zenodo version under concept 10.5281/zenodo.24658675.
+
+## 10. Round 3 decisions (2026-12-22, after all computations; author: "全部同意")
+
+- Q20 Projection non-convergence: stop at the ladder cap as pre-committed and report it. Main
+  projection stays the frozen fit. S file gives all three ladder levels' diagnostics and the 17
+  flagged countries (W=20), flagged in the country table; on-track probabilities moved at most
+  0.016 from the frozen fit. No extra non-centred dense run.
+- Q21 On-track count: main text 6 (2030) / 4 (2040) from the frozen fit, noting ISR sits at the
+  threshold (0.503 frozen, 0.496 ladder); W=30 gives 5 / 3. Abstract: "5–6 countries".
+- Q22 Most accurate model: Bayesian model, test MASE 1.84 vs 2.36 ETS and 2.48 ensemble, 95%
+  coverage 0.945; advantage over ETS supported for absolute loss after Holm, over the ensemble
+  not. Leave-one-origin-out takeover instability goes in a robustness table; only MASE favours
+  the model in every subset.
+- Q23 C1: "window length accounts for part, but not most, of the gap"; state that the
+  window-matched ensemble is statistically indistinguishable from the Bayesian model.
+- Q24 Skill (replaces the Q18 wording): no model's probabilities beat the base-rate forecast on
+  Brier; only the Bayesian model ranked countries better than chance (test AUC 0.68, 0.53–0.85),
+  not robust at W=30 (0.63, 0.44–0.84).
+- Q25 C7: name KAZ, GEO, ARM in Results; only CHE, DNK, ISR are on track with high-quality,
+  WHO-used registration and no gap filling; give counts for all and for high-quality only.
+  Data quality is still not an inclusion criterion.
+- Q26 Title: "Required versus recent declines in breast cancer mortality: forecasting progress
+  toward the WHO Global Breast Cancer Initiative target in 62 countries with a hierarchical
+  Bayesian model".
