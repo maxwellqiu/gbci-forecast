@@ -196,3 +196,16 @@ Not used as an inclusion criterion.
   h=10 MASE interval; abbreviations under each table.
 - Q32 Procedural detail of selection rule, freeze and takeover moves to S1 File; main-text
   sections rewritten purpose-first; main text grows by at most ~10%.
+
+## 12. Correction to Q20/Q21/Q25 (2026-12-22; author: "同意")
+
+The Q20 recommendation (frozen fit stays main) contradicted §2 ("the main projection fit is
+the ladder fit") and R1 C3. Replaced by Q20′: the main projection is ladder level 1, i.e.
+the long-chain settings 4 × (4000 + 8000), the non-converged fit with the fewest
+divergences (2); levels 2 and 3 (1818 and 75 divergences) are reported in the S file as
+tried and worse; the frozen fit moves to the supplement. Level 1 is re-run on its own
+(outputs/rev1/who_L1) because the ladder saved only the last level.
+Q21′: main text 5 (2030) / 4 (2040); frozen 6 / 4 and W=30 5 / 3 as sensitivity; abstract
+"5 countries (5–6 across sensitivity analyses)".
+Q25′: on track with high-quality, WHO-used registration and no gap filling: CHE, DNK
+(2030), DNK (2040).
